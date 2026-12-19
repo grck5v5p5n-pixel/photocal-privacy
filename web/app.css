@@ -182,6 +182,16 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .more { font-size: 11.5px; color: var(--dim); padding: 1px 8px; }
 .more.on-today { color: color-mix(in srgb, var(--on-ink) 60%, transparent); }
 
+/* A new event being drawn: over its days, or along the day's hours */
+.grid { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.drawn { pointer-events: none; z-index: 2; border: 2px solid var(--c); border-radius: 10px; background: color-mix(in srgb, var(--c) 22%, transparent); }
+.tl .drawn { position: absolute; top: 18px; bottom: 2px; box-shadow: 0 0 12px color-mix(in srgb, var(--c) 45%, transparent); }
+.tl .drawn span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 3px 10px; border-radius: 999px; background: var(--bg);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, .25); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.draw-label { position: fixed; z-index: 40; pointer-events: none; display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px;
+  font-size: 14px; font-weight: 600; white-space: nowrap; }
+.draw-label::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+
 /* The open day, under its week: a pane of glass with the day as an hour timeline */
 .panel { margin: 8px 8px 12px; border-radius: 22px; padding: 14px 16px 12px; animation: drop .22s ease-out; overflow: hidden; }
 @keyframes drop { from { opacity: 0; transform: translateY(-8px) scale(.99); } }

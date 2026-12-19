@@ -26,7 +26,7 @@ const KO = {
   waitNote: "iPhone이 다음에 포토 캘린더를 깨울 때 캘린더에 반영돼요.",
   sendFailed: (title) => `"${title}"을(를) 보내지 못했어요. 잠시 후 다시 해 주세요.`,
   loadFailed: "iCloud에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.", retry: "다시 시도",
-  addEvent: "일정 추가", timelineHint: "시간을 누르면 그 시간에 일정을 만들어요.",
+  addEvent: "일정 추가", timelineHint: "시간을 누르거나 끌어서 일정을 만들어요.",
   updated: (t) => `iPhone에서 ${t} 업데이트`, pending: (n) => `<b>${n}개 대기 중</b>`,
   never: "아직 iPhone에서 받은 일정이 없어요",
   menuWho: (name) => `<b>${name}</b>`,
@@ -37,6 +37,7 @@ const KO = {
   phoneEdited: (t) => `iPhone에서 ‘${t}’ 제목을 바꿨어요 (아직 웹엔 안 보임). 웹에서 같은 일정을 고친 뒤 iPhone을 깨우면 충돌이 나요.`,
   ago: (m) => (m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`),
   calendars: "캘린더", lunar: "음력 날짜", sidebar: "캘린더 목록", otherSource: "기타",
+  newOn: (d) => `새로운 일정 · ${d}`, dayCount: (n) => `${n}일`,
   year: (y) => `${y}년`, month: (m) => `${m + 1}월`,
 };
 const t = KO;
@@ -182,6 +183,7 @@ const clock = (d) => `${d.getHours()}:${p2(d.getMinutes())}`;
 // MARK: Drawing the months
 
 function render() {
+  if (draw?.down) { draw.stale = true; return; } // days or hours are being drawn over: once it's let go
   const fw = firstWeekday();
   $("weekdays").innerHTML = Array.from({ length: 7 }, (_, i) => `<div${(fw + i) % 7 ? "" : ` class="sun"`}>${weekdayNames[(fw + i) % 7]}</div>`).join("");
   renderSide();
@@ -199,6 +201,7 @@ function render() {
   }
   updateHeader();
   renderStatus();
+  paintDraw();
 }
 
 function monthBlock(month, days) {
@@ -226,6 +229,7 @@ function monthBlock(month, days) {
       const list = days.get(key(day)) ?? [];
       cell.className = `day${day.getDay() ? "" : " sun"}`;
       cell.tabIndex = 0;
+      cell.dataset.day = dateInput(day);
       cell.setAttribute("role", "button");
       if (sameDay(day, today)) cell.classList.add("today");
       if (sameDay(day, openDay)) { cell.classList.add("open"); openHere = day; }
@@ -425,7 +429,7 @@ function panel(day, list) {
   }
   tl.onclick = (ev) => {
     const minutes = Math.max(0, Math.min(23 * 60 + 30, Math.floor(ev.offsetX / HOUR * 2) * 30));
-    openEditor(null, day, new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60));
+    openEditor(null, day, { start: timeOn(day, minutes) });
   };
   scroller.appendChild(tl);
   p.appendChild(scroller);
@@ -446,6 +450,166 @@ function badges(e) {
 }
 
 function escape(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+
+// MARK: Drawing a new event, as in the app: across days in the months, along the hours in the open day.
+// A mouse drags at once; a finger holds first, so that a swipe still scrolls. Holding a day makes an event on it.
+
+const HOLD = 400;
+const SNAP = 15; // minutes
+let draw = null; // { hours, down, on, day, anchor, current, x, y, … }, kept until the new event's sheet closes
+let drawTimer = null, drawFrame = null, swallowClick = false;
+
+const timeOn = (day, minutes) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes);
+
+function watchDrawing() {
+  const grid = $("grid");
+  grid.addEventListener("pointerdown", (ev) => {
+    swallowClick = false;
+    if (draw?.down) return endDraw(false); // a second finger
+    if (ev.button || ev.ctrlKey || !ev.isPrimary) return;
+    const tl = ev.target.closest(".tl");
+    // In the open day an event is its own button; over the months a hold or a drag goes for the day under it.
+    if (tl ? ev.target.closest(".tev") : ev.target.closest(".panel")) return;
+    const day = tl ? openDay : dayAt(ev.clientX, ev.clientY);
+    if (!day) return;
+    draw = { hours: !!tl, down: true, on: false, touch: ev.pointerType !== "mouse", id: ev.pointerId, day, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY };
+    draw.anchor = tl ? Math.min(minutesAt(ev.clientX, Math.floor), 24 * 60 - SNAP) : day;
+    clearTimeout(drawTimer);
+    drawTimer = setTimeout(() => { if (draw?.down && !draw.on) beginDraw(); }, HOLD);
+  });
+  addEventListener("pointermove", (ev) => {
+    if (!draw?.down || ev.pointerId !== draw.id) return;
+    draw.x = ev.clientX;
+    draw.y = ev.clientY;
+    const moved = Math.hypot(draw.x - draw.x0, draw.y - draw.y0);
+    if (!draw.on) {
+      if (moved <= 8) return;
+      clearTimeout(drawTimer);
+      if (draw.touch) { draw = null; return; } // a swipe
+      // A click that slips a little is still a click: it takes another day, or a stretch of time.
+      if (!draw.hours && sameDay(dayAt(draw.x, draw.y) ?? draw.day, draw.day)) return;
+      beginDraw();
+    }
+    if (moved > 8) draw.moved = true;
+    extendDraw();
+  });
+  addEventListener("pointerup", (ev) => { if (draw?.down && ev.pointerId === draw.id) endDraw(true); });
+  addEventListener("pointercancel", (ev) => { if (draw?.down && ev.pointerId === draw.id) endDraw(false); });
+  addEventListener("blur", () => { if (draw?.down) endDraw(false); });
+  // Once a finger has held, the page stays still under it.
+  grid.addEventListener("touchmove", (ev) => { if (draw?.on) ev.preventDefault(); }, { passive: false });
+  grid.addEventListener("contextmenu", (ev) => { if (draw?.touch) ev.preventDefault(); });
+  // The click a browser makes of the press that drew.
+  document.addEventListener("click", (ev) => { if (swallowClick) { swallowClick = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+}
+
+function dayAt(x, y) {
+  const cell = document.elementsFromPoint(x, y).find((el) => el.matches(".day[data-day]"));
+  return cell ? parseInput(cell.dataset.day) : null;
+}
+/** The minutes after midnight under the pointer, in quarter hours. */
+function minutesAt(x, round = Math.round) {
+  const tl = document.querySelector(".tl");
+  return Math.min(Math.max(round((x - tl.getBoundingClientRect().left) / HOUR * 60 / SNAP) * SNAP, 0), 24 * 60);
+}
+
+function beginDraw() {
+  draw.on = true;
+  closePopovers();
+  if (draw.touch) navigator.vibrate?.(12);
+  cancelAnimationFrame(drawFrame);
+  drawFrame = requestAnimationFrame(scrollDraw);
+  paintDraw();
+}
+
+function extendDraw() {
+  if (draw.hours) { if (draw.moved) draw.current = minutesAt(draw.x); } else {
+    const day = dayAt(draw.x, draw.y);
+    if (day) draw.current = day;
+    if (!sameDay(draw.current ?? draw.anchor, draw.anchor)) draw.spread = true;
+  }
+  paintDraw();
+}
+
+/** Near an edge the page, or the day's hours, go on under the pointer. */
+function scrollDraw() {
+  if (!draw?.down) return;
+  const past = (v, lo, hi) => Math.max(-14, Math.min(14, v < lo ? (v - lo) / 4 : v > hi ? (v - hi) / 4 : 0));
+  if (draw.moved || draw.spread) {
+    if (draw.hours) {
+      const box = document.querySelector(".timeline"), r = box.getBoundingClientRect();
+      const by = past(draw.x, r.left + 36, r.right - 36);
+      if (by) { box.scrollLeft += by; extendDraw(); }
+    } else {
+      const by = past(draw.y, document.querySelector(".top").getBoundingClientRect().bottom + 24, innerHeight - 48);
+      if (by) { scrollBy({ top: by, behavior: "instant" }); extendDraw(); }
+    }
+  }
+  drawFrame = requestAnimationFrame(scrollDraw);
+}
+
+/** What is drawn: the first and last day, or the first and last minute (an hour until it is dragged). */
+function drawn() {
+  if (draw.hours) {
+    if (draw.current == null) { const a = Math.min(draw.anchor, 23 * 60); return [a, a + 60]; }
+    const [a, b] = [Math.min(draw.anchor, draw.current), Math.max(draw.anchor, draw.current)];
+    return b - a >= SNAP ? [a, b] : [Math.min(a, 24 * 60 - SNAP), Math.min(a, 24 * 60 - SNAP) + SNAP];
+  }
+  const to = draw.current ?? draw.anchor;
+  return to < draw.anchor ? [to, draw.anchor] : [draw.anchor, to];
+}
+
+function endDraw(done) {
+  clearTimeout(drawTimer);
+  const { on, hours, day, spread, stale } = draw;
+  draw.down = false;
+  if (on) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 100); }
+  const [a, b] = drawn();
+  // Dragged out and back to the day it began on: never mind.
+  const make = done && on && (hours || !spread || !sameDay(a, b));
+  if (!make) draw = null;
+  if (stale) render(); else paintDraw();
+  if (!make) return;
+  if (hours) openEditor(null, day, { start: timeOn(day, a), end: timeOn(day, b) });
+  else if (sameDay(a, b)) openEditor(null, a);
+  else openEditor(null, a, { start: a, end: b, allDay: true });
+}
+
+function paintDraw() {
+  document.querySelectorAll(".drawn").forEach((el) => el.remove());
+  const label = $("drawLabel");
+  label.hidden = true;
+  if (!draw?.on) return;
+  const writable = data.calendars.filter((c) => c.isWritable);
+  const c = (writable.find((x) => x.isDefault) ?? writable[0])?.colorHex ?? "#4D96FF";
+  const [a, b] = drawn();
+  const box = (parent, css, text = "") => {
+    const el = document.createElement("div");
+    el.className = "drawn";
+    el.style.cssText = `--c:${c};${css}`;
+    if (text) el.innerHTML = `<span>${text}</span>`;
+    parent.appendChild(el);
+  };
+  if (draw.hours) {
+    const tl = document.querySelector(".tl");
+    if (tl) box(tl, `left:${a / 60 * HOUR}px;width:${(b - a) / 60 * HOUR}px`, timeFormat.formatRange(timeOn(draw.day, a), timeOn(draw.day, b)));
+    return;
+  }
+  for (const week of document.querySelectorAll(".week")) {
+    const cols = [...week.querySelectorAll(".day")].flatMap((cell, i) => {
+      const d = cell.dataset.day && parseInput(cell.dataset.day);
+      return d && d >= a && d <= b ? [i + 1] : [];
+    });
+    if (cols.length) box(week, `grid-area:1/${cols[0]}/auto/${cols.at(-1) + 1}`);
+  }
+  if (!draw.down || sameDay(a, b)) return;
+  label.hidden = false;
+  label.style.setProperty("--c", c);
+  label.textContent = t.newOn(`${dayTitle(a)} – ${dayTitle(b)}, ${t.dayCount(Math.round((b - a) / 86400000) + 1)}`);
+  const w = label.offsetWidth;
+  label.style.left = `${Math.min(Math.max(draw.x - w / 2, 8), innerWidth - w - 8)}px`;
+  label.style.top = `${Math.max(draw.y - 64, 8)}px`;
+}
 
 // MARK: Header: the month in view
 
@@ -520,7 +684,8 @@ function drawPicker() {
 
 // MARK: Editing
 
-function openEditor(event, day, at) {
+/** `want`: a new event's start, its end, and whether it is all-day (then `end` is its last day). */
+function openEditor(event, day, want = {}) {
   if (event?.waiting && event.id.startsWith("pending-")) return; // a new event not on the iPhone yet
   closePopovers();
   editing = { event, day };
@@ -530,11 +695,11 @@ function openEditor(event, day, at) {
   f.calendarID.innerHTML = (readOnly ? [calendar(event.calendarID)] : writable)
     .map((c) => `<option value="${escape(c.id)}">${escape(c.title)}${c.sourceTitle ? ` · ${escape(c.sourceTitle)}` : ""}</option>`).join("");
   const now = new Date();
-  const start = event?.start ?? at ?? new Date(day.getFullYear(), day.getMonth(), day.getDate(),
+  const start = event?.start ?? want.start ?? new Date(day.getFullYear(), day.getMonth(), day.getDate(),
     sameDay(day, now) ? Math.min(now.getHours() + 1, 23) : 9);
-  const end = event?.end ?? new Date(start.getTime() + 3600000);
+  const end = event?.end ?? want.end ?? new Date(start.getTime() + 3600000);
   f.title.value = event?.title ?? "";
-  f.isAllDay.checked = event?.isAllDay ?? false;
+  f.isAllDay.checked = event?.isAllDay ?? !!want.allDay;
   setAllDay(f.isAllDay.checked, start, event?.isAllDay ? lastDay(event) : end);
   f.calendarID.value = event?.calendarID ?? (writable.find((c) => c.isDefault) ?? writable[0])?.id ?? "";
   updateDot();
@@ -609,6 +774,8 @@ function schedulePoll() {
 }
 
 $("editor").addEventListener("close", async () => {
+  draw = null;
+  paintDraw();
   if ($("editor").returnValue !== "save" || !editing) return;
   const v = formValues();
   const e = editing.event;
@@ -744,7 +911,7 @@ async function start() {
   addEventListener("resize", () => { closePopovers(); updateHeader(); });
   document.addEventListener("keydown", (e) => {
     if ($("editor").open || e.target.closest?.("input,textarea,select")) return;
-    if (e.key === "Escape") { closePopovers(); if (drawer) return closeDrawer(); if (openDay) { openDay = null; render(); } }
+    if (e.key === "Escape") { closePopovers(); if (draw) return endDraw(false); if (drawer) return closeDrawer(); if (openDay) { openDay = null; render(); } }
     if (openDay && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       toggleDay(addDays(openDay, e.key === "ArrowLeft" ? -1 : 1));
@@ -752,6 +919,8 @@ async function start() {
       scrollToMonth(addMonths(shownMonth, e.key === "ArrowLeft" ? -1 : 1));
     }
   });
+
+  watchDrawing();
 
   $("retry").onclick = () => refresh();
   if (bridge.kind === "mock") {
