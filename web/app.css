@@ -132,13 +132,14 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .option .switch { zoom: .7; }
 
 /* Months, one under another, each from its first day */
-.grid { padding: 0 0 120px; }
+/* Room under the last month, so it too can come up to the header. */
+.grid { padding: 0 0 max(120px, calc(100vh - 380px)); }
 .month-label { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 26px 0 7px; }
 .month-label span { text-align: right; padding-right: 8px; font-size: 20px; font-weight: 600; white-space: nowrap; }
 .month-label small { display: block; font-size: 12px; font-weight: 400; color: var(--dim); }
-/* Five weeks fill the window; a full week grows. The days and their events share its one row. */
+/* A week is as tall as its busiest day, and no shorter than two events. The days and their events share its one row. */
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line);
-  min-height: clamp(92px, calc((100vh - 152px) / 5), 220px); }
+  min-height: calc(37px + 2 * (var(--row) + 2px)); }
 .month-block .week:last-child { border-bottom: 1px solid var(--line); }
 
 /* A day: its lunar and its own date on top, the events over it */
