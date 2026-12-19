@@ -4,8 +4,9 @@ import { CloudKitBridge, MockBridge } from "./bridge.js";
 // Photo Calendar on the web: a month grid made for a big screen. The months run one under another; a day
 // draws its events as the app does, a line in the calendar's colour with the event's hours solid and its
 // start time on the line; an all-day event's line is solid from end to end. The
-// calendars are at the side, to show or hide, and the open day is an hour timeline under its week
-// (PhotoCalendar/Views/Calendar/DayTimelineView).
+// calendars are at the side, to show or hide. On a wide page the day is at the other side, its hours from
+// top to bottom, and an event is changed there; otherwise, or with that folded away, the open day is an hour
+// timeline under its week (PhotoCalendar/Views/Calendar/DayTimelineView).
 
 // MARK: Words
 
@@ -38,6 +39,10 @@ const KO = {
   ago: (m) => (m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`),
   calendars: "캘린더", lunar: "음력 날짜", sidebar: "캘린더 목록", otherSource: "기타",
   newOn: (d) => `새로운 일정 · ${d}`, dayCount: (n) => `${n}일`,
+  dayPane: "하루 패널", close: "닫기", yesterday: "어제", tomorrow: "내일", lunarDay: (d) => `음력 ${d}`,
+  upcoming: "다가오는 일정", noUpcoming: "앞으로 7일 동안 일정이 없어요.", ongoing: "진행 중",
+  inTime: (m) => (m < 1 ? "곧" : m < 60 ? `${m}분 뒤` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""} 뒤`),
+  unsaved: "고치던 일정이 있어요. 먼저 저장하거나 취소해 주세요.",
   year: (y) => `${y}년`, month: (m) => `${m + 1}월`,
 };
 const t = KO;
@@ -57,9 +62,10 @@ let firstRender = true;
 const timelineScroll = new Map(); // where each open day's timeline was scrolled to
 const seenResults = new Set(JSON.parse(localStorage.getItem("photocal-web-seen") ?? "[]"));
 const narrow = matchMedia("(max-width: 760px)");
+const wide = matchMedia("(min-width: 1200px)"); // room for the day at the side
 
-// How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates, the side list.
-const prefs = { hidden: [], folded: [], lunar: true, side: true, ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
+// How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates, the side list, the day.
+const prefs = { hidden: [], folded: [], lunar: true, side: true, day: true, ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
 function setPrefs(change) {
   Object.assign(prefs, change);
   localStorage.setItem("photocal-web-prefs", JSON.stringify(prefs));
@@ -87,11 +93,13 @@ function parseInput(v) {
 const lunarFormat = new Intl.DateTimeFormat("en-u-ca-dangi", { month: "numeric", day: "numeric" });
 /** The Korean lunar date ("11.15", "윤6.1") on its 1st and every fifth day, as paper calendars have it. */
 function lunarLabel(d) {
-  if (lunarFormat.resolvedOptions().calendar !== "dangi") return "";
+  const l = lunarDate(d);
+  return !l || (l.day !== 1 && l.day % 5) ? "" : `${l.month}.${l.day}`;
+}
+function lunarDate(d) {
+  if (lunarFormat.resolvedOptions().calendar !== "dangi") return null;
   const part = Object.fromEntries(lunarFormat.formatToParts(d).map((x) => [x.type, x.value]));
-  const day = Number(part.day);
-  if (day !== 1 && day % 5) return "";
-  return `${/bis/.test(part.month) ? "윤" : ""}${parseInt(part.month)}.${day}`;
+  return { month: `${/bis/.test(part.month) ? "윤" : ""}${parseInt(part.month)}`, day: Number(part.day) };
 }
 const timeFormat = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
 const hourFormat = new Intl.DateTimeFormat(locale, { hour: "numeric" });
@@ -187,6 +195,7 @@ function render() {
   const fw = firstWeekday();
   $("weekdays").innerHTML = Array.from({ length: 7 }, (_, i) => `<div${(fw + i) % 7 ? "" : ` class="sun"`}>${weekdayNames[(fw + i) % 7]}</div>`).join("");
   renderSide();
+  if (paneOn()) openDay ??= startOfDay(new Date());
   const days = eventsByDay(shownEvents());
   const { from, to } = monthRange();
   const grid = $("grid");
@@ -199,6 +208,7 @@ function render() {
   } else {
     window.scrollTo({ top: scrollY, behavior: "instant" });
   }
+  renderDay(days);
   updateHeader();
   renderStatus();
   paintDraw();
@@ -242,7 +252,7 @@ function monthBlock(month, days) {
     });
     week.appendChild(weekEvents(dates, inMonth, days, today));
     block.appendChild(week);
-    if (openHere) block.appendChild(panel(openHere, days.get(key(openHere)) ?? []));
+    if (openHere && !paneOn()) block.appendChild(panel(openHere, days.get(key(openHere)) ?? []));
   }
   return block;
 }
@@ -285,7 +295,10 @@ function chip(e, dates, from, to, row, today) {
   b.innerHTML = `${track(e, dates, from, to)}<span class="tt">${escape(e.title)}</span>`;
   b.title = [e.title, e.isAllDay ? t.allDay : `${clock(e.start)} – ${clock(e.end)}`, e.location, calendar(e.calendarID).title, e.waiting ? t.waiting : ""].filter(Boolean).join("\n");
   // A new event the iPhone doesn't have yet can't be opened: its day is.
-  b.onclick = () => (e.id.startsWith("pending-") ? toggleDay(dates[from]) : openEditor(e, dates[from]));
+  b.onclick = () => {
+    if (e.id.startsWith("pending-")) return toggleDay(dates[from]);
+    if (!paneOn() || selectDay(dates[from])) openEditor(e, dates[from]);
+  };
   return b;
 }
 
@@ -358,12 +371,179 @@ function toggleSide() {
 function closeDrawer() { if (drawer) { drawer = false; renderSide(); } }
 
 function toggleDay(day) {
+  if (paneOn()) return selectDay(day);
   openDay = sameDay(openDay, day) ? null : day;
   render();
   if (openDay) document.querySelector(".panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
-// MARK: The open day: all-day events, then the day as an hour timeline
+// MARK: The day at the side: what comes next, its hours from top to bottom, the days after
+
+const paneOn = () => wide.matches && prefs.day;
+const ROW = 44; // an hour
+let dayScroll = { key: null, top: 0, next: 0 };
+
+/** Shows a day at the side. False if an event being changed there is in the way. */
+function selectDay(day) {
+  if (!leaveEditor()) return false;
+  if (!sameDay(day, openDay)) {
+    if (!cellFor(day)) return false; // past the months there are
+    openDay = startOfDay(day);
+    render();
+  }
+  cellFor(day)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return true;
+}
+/** The day, and the hours, of what was just saved. */
+function showAtSide({ start, isAllDay }) {
+  const day = startOfDay(start);
+  if (!paneOn() || !cellFor(day)) return;
+  const box = document.querySelector(".dtimeline"), y = (start.getHours() + start.getMinutes() / 60) * ROW;
+  const seen = sameDay(day, openDay) && box && y >= box.scrollTop && y + ROW / 2 <= box.scrollTop + box.clientHeight;
+  openDay = day;
+  if (!isAllDay && !seen) dayScroll = { key: key(day), top: Math.max(0, y - ROW), next: 0 };
+  render();
+}
+const cellFor = (day) => document.querySelector(`.day[data-day="${dateInput(day)}"]`);
+
+function toggleDayPane() {
+  if (!leaveEditor()) return;
+  setPrefs({ day: !prefs.day });
+  openDay = null;
+  render();
+}
+
+function renderDay(days) {
+  const pane = $("dayPane"), on = paneOn();
+  document.body.classList.toggle("day-on", on);
+  $("dayBtn").setAttribute("aria-expanded", on);
+  const focused = pane.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  pane.innerHTML = "";
+  if (!on) return;
+  openDay ??= startOfDay(new Date()); // the page can widen in the middle of drawing itself
+  const day = openDay, k = key(day), now = new Date(), today = startOfDay(now);
+  const list = days.get(k) ?? [];
+
+  const away = Math.round((day - today) / 86400000);
+  const lunar = prefs.lunar && lunarDate(day);
+  const sub = [{ "-1": t.yesterday, 0: t.today, 1: t.tomorrow }[away], lunar && t.lunarDay(`${lunar.month}월 ${lunar.day}일`)].filter(Boolean).join(" · ");
+  pane.insertAdjacentHTML("beforeend", `<div class="dp-head"><div><h2>${day.getMonth() + 1}월 ${day.getDate()}일 ${weekdayNames[day.getDay()]}요일</h2><small>${sub}</small></div>`
+    + `<button class="round small" data-id="add" aria-label="${t.addEvent}">＋</button><button class="round small" data-id="close" aria-label="${t.close}"><i class="cross"></i></button></div>`
+    + `<div id="dpNext"></div>`);
+  pane.querySelector("[data-id=add]").onclick = () => openEditor(null, day);
+  pane.querySelector("[data-id=close]").onclick = toggleDayPane;
+
+  const allDay = list.filter((e) => e.isAllDay);
+  if (allDay.length) {
+    const box = document.createElement("div");
+    box.className = "dp-allday";
+    for (const e of allDay) box.appendChild(dayButton(e, day, "", `<span>${escape(e.title)}</span>${badges(e)}`));
+    pane.appendChild(box);
+  }
+
+  const scroller = document.createElement("div");
+  scroller.className = "dtimeline";
+  const tl = document.createElement("div");
+  tl.className = "dtl";
+  tl.style.height = `${24 * ROW}px`;
+  for (let h = 0; h <= 24; h++) tl.insertAdjacentHTML("beforeend", `<div class="hour" style="top:${h * ROW}px">${h && h < 24 ? `<span>${hourFormat.format(new Date(2000, 0, 1, h))}</span>` : ""}</div>`);
+  const blocks = document.createElement("div");
+  blocks.className = "blocks";
+  const placed = columns(list.filter((e) => !e.isAllDay), day);
+  for (const { e, y0, y1, col, cols } of placed) {
+    const b = dayButton(e, day, "dev", `<b>${escape(e.title)}</b> <small>${e.start < day ? "" : timeFormat.format(e.start)}${e.location ? ` · ${escape(e.location)}` : ""}</small>${badges(e)}`);
+    b.classList.toggle("short", y1 - y0 < 40);
+    b.style.cssText += `top:${y0}px;height:${y1 - y0 - 2}px;left:${col / cols * 100}%;width:calc(${100 / cols}% - 2px)`;
+    blocks.appendChild(b);
+  }
+  tl.appendChild(blocks);
+  tl.onclick = (ev) => {
+    const minutes = Math.max(0, Math.min(23 * 60 + 30, Math.floor((ev.clientY - tl.getBoundingClientRect().top) / ROW * 2) * 30));
+    openEditor(null, day, { start: timeOn(day, minutes) });
+  };
+  scroller.appendChild(tl);
+  pane.appendChild(scroller);
+
+  const next = document.createElement("div");
+  next.className = "dp-upcoming";
+  next.innerHTML = `<h3>${t.upcoming}</h3>`;
+  const from = addDays(day > today ? day : today, 1), to = addDays(from, 7);
+  const coming = shownEvents().filter((e) => !e.deleted && e.start >= from && e.start < to).sort((a, b) => a.start - b.start || order(a, b));
+  for (const e of coming) {
+    const b = document.createElement("button");
+    b.dataset.id = `next-${e.id}`;
+    b.style.setProperty("--c", color(e));
+    b.innerHTML = `<span>${escape(e.title)}</span><small>${e.start.getDate()}일 (${weekdayNames[e.start.getDay()]}) ${e.isAllDay ? t.allDay : timeFormat.format(e.start)}</small>`;
+    b.onclick = () => selectDay(startOfDay(e.start));
+    next.appendChild(b);
+  }
+  if (!coming.length) next.insertAdjacentHTML("beforeend", `<p class="hint">${t.noUpcoming}</p>`);
+  pane.appendChild(next);
+
+  // Opens a little before the hour now, or the day's first event, or in the morning; then stays where it was scrolled to.
+  if (dayScroll.key !== k) {
+    const first = sameDay(day, now) ? (now.getHours() - 1) * ROW : placed.length ? Math.min(...placed.map((p) => p.y0)) - ROW / 2 : 8 * ROW;
+    dayScroll = { key: k, top: Math.max(0, first), next: 0 };
+  }
+  scroller.scrollTop = dayScroll.top;
+  next.scrollTop = dayScroll.next;
+  scroller.onscroll = () => { dayScroll.top = scroller.scrollTop; };
+  next.onscroll = () => { dayScroll.next = next.scrollTop; };
+  updateNow();
+  if (focused) [...pane.querySelectorAll("[data-id]")].find((x) => x.dataset.id === focused)?.focus();
+}
+
+function dayButton(e, day, name, html) {
+  const b = document.createElement("button");
+  b.className = `${name}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`;
+  b.dataset.id = e.id;
+  b.style.cssText = `--c:${color(e)};--on:${inkOn(color(e))};`;
+  b.innerHTML = html;
+  b.onclick = (ev) => { ev.stopPropagation(); openEditor(e, day); };
+  return b;
+}
+
+/** Events that overlap stand side by side: each group of them shares the width. By the clock, as the hours are drawn. */
+function columns(list, day) {
+  const next = addDays(day, 1);
+  const y = (d) => (d <= day ? 0 : d >= next ? 24 : d.getHours() + d.getMinutes() / 60) * ROW;
+  const out = [];
+  let group = [], ends = [], bottom = -1;
+  const close = () => { for (const p of group) p.cols = ends.length; group = []; ends = []; };
+  for (const e of list) {
+    const y0 = Math.min(y(e.start), 24 * ROW - 24), y1 = Math.max(y(e.end), y0 + 24);
+    if (y0 >= bottom) close();
+    let col = ends.findIndex((end) => end <= y0);
+    if (col < 0) col = ends.length;
+    ends[col] = y1;
+    bottom = Math.max(group.length ? bottom : -1, y1);
+    const p = { e, y0, y1, col };
+    group.push(p);
+    out.push(p);
+  }
+  close();
+  return out;
+}
+
+/** The line at the time now, and today's next event with the time left until it. */
+function updateNow() {
+  const box = $("dpNext"), tl = document.querySelector(".dtl");
+  if (!box || !tl) return;
+  const now = new Date();
+  tl.querySelector(".now")?.remove();
+  box.innerHTML = "";
+  if (!sameDay(openDay, now)) return;
+  tl.insertAdjacentHTML("beforeend", `<div class="now" style="top:${(now.getHours() + now.getMinutes() / 60) * ROW}px"></div>`);
+  const timed = shownEvents().filter((e) => !e.isAllDay && !e.deleted && e.end > now).sort(order);
+  const e = timed.find((x) => x.start > now && sameDay(x.start, now)) ?? timed.find((x) => x.start <= now);
+  if (!e) return;
+  const left = e.start > now ? t.inTime(Math.round((e.start - now) / 60000)) : t.ongoing;
+  const b = dayButton(e, openDay, "dp-next", `<span><b>${escape(e.title)}</b><small>${timeFormat.format(e.start)}${e.location ? ` · ${escape(e.location)}` : ""}</small></span><em>${left}</em>`);
+  b.dataset.id = "next";
+  box.appendChild(b);
+}
+
+// MARK: The open day under its week: all-day events, then the day as an hour timeline
 
 const HOUR = 64;
 const LANE = 74;
@@ -462,21 +642,7 @@ let drawTimer = null, drawFrame = null, swallowClick = false;
 const timeOn = (day, minutes) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes);
 
 function watchDrawing() {
-  const grid = $("grid");
-  grid.addEventListener("pointerdown", (ev) => {
-    swallowClick = false;
-    if (draw?.down) return endDraw(false); // a second finger
-    if (ev.button || ev.ctrlKey || !ev.isPrimary) return;
-    const tl = ev.target.closest(".tl");
-    // In the open day an event is its own button; over the months a hold or a drag goes for the day under it.
-    if (tl ? ev.target.closest(".tev") : ev.target.closest(".panel")) return;
-    const day = tl ? openDay : dayAt(ev.clientX, ev.clientY);
-    if (!day) return;
-    draw = { hours: !!tl, down: true, on: false, touch: ev.pointerType !== "mouse", id: ev.pointerId, day, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY };
-    draw.anchor = tl ? Math.min(minutesAt(ev.clientX, Math.floor), 24 * 60 - SNAP) : day;
-    clearTimeout(drawTimer);
-    drawTimer = setTimeout(() => { if (draw?.down && !draw.on) beginDraw(); }, HOLD);
-  });
+  for (const el of [$("grid"), $("dayPane")]) watchDrawingOn(el);
   addEventListener("pointermove", (ev) => {
     if (!draw?.down || ev.pointerId !== draw.id) return;
     draw.x = ev.clientX;
@@ -496,11 +662,29 @@ function watchDrawing() {
   addEventListener("pointerup", (ev) => { if (draw?.down && ev.pointerId === draw.id) endDraw(true); });
   addEventListener("pointercancel", (ev) => { if (draw?.down && ev.pointerId === draw.id) endDraw(false); });
   addEventListener("blur", () => { if (draw?.down) endDraw(false); });
+  // The click a browser makes of the press that drew.
+  document.addEventListener("click", (ev) => { if (swallowClick) { swallowClick = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+}
+
+function watchDrawingOn(grid) {
+  grid.addEventListener("pointerdown", (ev) => {
+    swallowClick = false;
+    if (draw?.down) return endDraw(false); // a second finger
+    if (ev.button || ev.ctrlKey || !ev.isPrimary) return;
+    if (unsaved()) return; // the click says so
+    const tl = ev.target.closest(".tl, .dtl");
+    // In the open day an event is its own button; over the months a hold or a drag goes for the day under it.
+    if (tl ? ev.target.closest(".tev, .dev") : ev.target.closest(".panel, .day-pane")) return;
+    const day = tl ? openDay : dayAt(ev.clientX, ev.clientY);
+    if (!day) return;
+    draw = { hours: !!tl, down: true, on: false, touch: ev.pointerType !== "mouse", id: ev.pointerId, day, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY };
+    draw.anchor = tl ? Math.min(minutesAt(ev.clientX, ev.clientY, Math.floor), 24 * 60 - SNAP) : day;
+    clearTimeout(drawTimer);
+    drawTimer = setTimeout(() => { if (draw?.down && !draw.on) beginDraw(); }, HOLD);
+  });
   // Once a finger has held, the page stays still under it.
   grid.addEventListener("touchmove", (ev) => { if (draw?.on) ev.preventDefault(); }, { passive: false });
   grid.addEventListener("contextmenu", (ev) => { if (draw?.touch) ev.preventDefault(); });
-  // The click a browser makes of the press that drew.
-  document.addEventListener("click", (ev) => { if (swallowClick) { swallowClick = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
 }
 
 function dayAt(x, y) {
@@ -508,14 +692,18 @@ function dayAt(x, y) {
   return cell ? parseInput(cell.dataset.day) : null;
 }
 /** The minutes after midnight under the pointer, in quarter hours. */
-function minutesAt(x, round = Math.round) {
-  const tl = document.querySelector(".tl");
-  return Math.min(Math.max(round((x - tl.getBoundingClientRect().left) / HOUR * 60 / SNAP) * SNAP, 0), 24 * 60);
+function minutesAt(x, y, round = Math.round) {
+  const tl = hoursNow(), r = tl.getBoundingClientRect();
+  const hours = tl.matches(".dtl") ? (y - r.top) / ROW : (x - r.left) / HOUR;
+  return Math.min(Math.max(round(hours * 60 / SNAP) * SNAP, 0), 24 * 60);
 }
+/** The open day's hours: at the side from top to bottom, or under its week from left to right. */
+const hoursNow = () => document.querySelector(".dtl, .tl");
 
 function beginDraw() {
   draw.on = true;
   closePopovers();
+  leaveEditor();
   if (draw.touch) navigator.vibrate?.(12);
   cancelAnimationFrame(drawFrame);
   drawFrame = requestAnimationFrame(scrollDraw);
@@ -523,7 +711,7 @@ function beginDraw() {
 }
 
 function extendDraw() {
-  if (draw.hours) { if (draw.moved) draw.current = minutesAt(draw.x); } else {
+  if (draw.hours) { if (draw.moved) draw.current = minutesAt(draw.x, draw.y); } else {
     const day = dayAt(draw.x, draw.y);
     if (day) draw.current = day;
     if (!sameDay(draw.current ?? draw.anchor, draw.anchor)) draw.spread = true;
@@ -537,9 +725,9 @@ function scrollDraw() {
   const past = (v, lo, hi) => Math.max(-14, Math.min(14, v < lo ? (v - lo) / 4 : v > hi ? (v - hi) / 4 : 0));
   if (draw.moved || draw.spread) {
     if (draw.hours) {
-      const box = document.querySelector(".timeline"), r = box.getBoundingClientRect();
-      const by = past(draw.x, r.left + 36, r.right - 36);
-      if (by) { box.scrollLeft += by; extendDraw(); }
+      const box = hoursNow().parentNode, r = box.getBoundingClientRect(), down = box.matches(".dtimeline");
+      const by = down ? past(draw.y, r.top + 24, r.bottom - 24) : past(draw.x, r.left + 36, r.right - 36);
+      if (by) { box[down ? "scrollTop" : "scrollLeft"] += by; extendDraw(); }
     } else {
       const by = past(draw.y, document.querySelector(".top").getBoundingClientRect().bottom + 24, innerHeight - 48);
       if (by) { scrollBy({ top: by, behavior: "instant" }); extendDraw(); }
@@ -591,8 +779,8 @@ function paintDraw() {
     parent.appendChild(el);
   };
   if (draw.hours) {
-    const tl = document.querySelector(".tl");
-    if (tl) box(tl, `left:${a / 60 * HOUR}px;width:${(b - a) / 60 * HOUR}px`, timeFormat.formatRange(timeOn(draw.day, a), timeOn(draw.day, b)));
+    const tl = sameDay(openDay, draw.day) && hoursNow();
+    if (tl) box(tl, tl.matches(".dtl") ? `top:${a / 60 * ROW}px;height:${(b - a) / 60 * ROW}px` : `left:${a / 60 * HOUR}px;width:${(b - a) / 60 * HOUR}px`, timeFormat.formatRange(timeOn(draw.day, a), timeOn(draw.day, b)));
     return;
   }
   for (const week of document.querySelectorAll(".week")) {
@@ -687,6 +875,7 @@ function drawPicker() {
 /** `want`: a new event's start, its end, and whether it is all-day (then `end` is its last day). */
 function openEditor(event, day, want = {}) {
   if (event?.waiting && event.id.startsWith("pending-")) return; // a new event not on the iPhone yet
+  if (!leaveEditor()) return;
   closePopovers();
   editing = { event, day };
   const f = $("editorForm");
@@ -712,8 +901,32 @@ function openEditor(event, day, want = {}) {
   $("deleteGroup").hidden = !event || locked;
   $("editorTitle").textContent = !event ? t.newEvent : locked ? t.viewEvent : t.editEvent;
   $("editorNote").textContent = readOnly ? t.readOnlyNote : [event?.isRepeating ? t.repeatingNote : "", t.waitNote].filter(Boolean).join(" ");
-  $("editor").showModal();
+  editing.before = locked ? null : JSON.stringify(formValues());
+  $("editor").returnValue = ""; // Escape leaves it as it is: not an earlier event's "save"
+  presentEditor();
   if (!locked && !event) f.title.focus();
+}
+
+/** With the day at the side the event takes its place there, and the calendar stays in reach; otherwise it is a sheet. */
+function presentEditor() {
+  const ed = $("editor");
+  ed.classList.toggle("in-pane", paneOn());
+  if (paneOn()) ed.show(); else ed.showModal();
+}
+
+const unsaved = () => $("editor").open && editing?.before != null && editing.before !== JSON.stringify(formValues());
+
+/** Puts away the event at the side to make room for something else. What was changed in it isn't thrown away: false, and it says so. */
+function leaveEditor() {
+  const ed = $("editor");
+  if (!ed.open) return true;
+  if (unsaved()) {
+    document.querySelectorAll(".toast.unsaved").forEach((x) => x.remove());
+    toast(t.unsaved, "#F7C948").classList.add("unsaved");
+    return false;
+  }
+  ed.close("cancel");
+  return true;
 }
 
 const tidy = (s) => String(s ?? "").replace(/\r\n?/g, "\n").trim();
@@ -774,13 +987,14 @@ function schedulePoll() {
 }
 
 $("editor").addEventListener("close", async () => {
-  draw = null;
-  paintDraw();
+  if ($("editor").open) return; // another event is already in its place
+  if (!draw?.down) { draw = null; paintDraw(); }
   if ($("editor").returnValue !== "save" || !editing) return;
   const v = formValues();
   const e = editing.event;
   // Not into a calendar that is hidden here: the event would seem lost.
   if (prefs.hidden.includes(v.calendarID)) setPrefs({ hidden: toggled(prefs.hidden, v.calendarID) });
+  showAtSide(v);
   if (!e) return submit({ kind: "create", ...v, title: v.title || t.untitled }, v.title || t.untitled);
   // Only what changed: the iPhone leaves the rest as it is.
   const change = {};
@@ -795,9 +1009,11 @@ $("editor").addEventListener("close", async () => {
 
 $("delete").onclick = async () => {
   const e = editing?.event;
-  $("editor").close();
+  $("editor").close("delete");
   if (e) await submit({ kind: "delete", eventID: e.id, seenModified: e.modified }, e.title);
 };
+
+$("cancel").onclick = () => $("editor").close("cancel");
 
 $("editorForm").isAllDay.onchange = () => {
   const f = $("editorForm");
@@ -844,6 +1060,7 @@ function toast(text, c) {
   el.textContent = text;
   $("toasts").appendChild(el);
   setTimeout(() => el.remove(), 7000);
+  return el;
 }
 
 // MARK: Start
@@ -876,7 +1093,7 @@ function showProblem() { $("problem").hidden = false; }
 function showApp(signedIn) {
   $("signin").hidden = signedIn;
   $("app").hidden = !signedIn;
-  if (!signedIn) closePopovers();
+  if (!signedIn) { closePopovers(); if ($("editor").open) $("editor").close("cancel"); }
 }
 
 function waitForSignIn() {
@@ -891,6 +1108,7 @@ async function start() {
   document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t[el.dataset.t]; });
   document.querySelectorAll("[data-ph]").forEach((el) => { el.placeholder = t[el.dataset.ph]; });
   $("today").onclick = () => {
+    if (!leaveEditor()) return;
     openDay = startOfDay(new Date());
     render();
     document.querySelector(".day.today")?.closest(".week")?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -906,12 +1124,22 @@ async function start() {
   $("sideBtn").setAttribute("aria-label", t.sidebar);
   $("side").onclick = (ev) => { ev.stopPropagation(); closePopovers(); };
   $("lunar").onchange = () => { setPrefs({ lunar: $("lunar").checked }); render(); };
+  $("dayBtn").onclick = toggleDayPane;
+  $("dayBtn").setAttribute("aria-label", t.dayPane);
+  $("dayPane").setAttribute("aria-label", t.dayPane);
   narrow.addEventListener("change", () => { drawer = false; render(); });
+  wide.addEventListener("change", () => {
+    if (!prefs.day) return;
+    if (!wide.matches) openDay = null;
+    render();
+    if ($("editor").open) { $("editor").close(); presentEditor(); } // the same event, where there is room for it
+  });
   addEventListener("scroll", () => { closePopovers(); updateHeader(); }, { passive: true });
   addEventListener("resize", () => { closePopovers(); updateHeader(); });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !e.isComposing && !draw?.down && $("editor").matches(".in-pane[open]")) return $("editor").close("cancel");
     if ($("editor").open || e.target.closest?.("input,textarea,select")) return;
-    if (e.key === "Escape") { closePopovers(); if (draw) return endDraw(false); if (drawer) return closeDrawer(); if (openDay) { openDay = null; render(); } }
+    if (e.key === "Escape") { closePopovers(); if (draw) return endDraw(false); if (drawer) return closeDrawer(); if (openDay && !paneOn()) { openDay = null; render(); } }
     if (openDay && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       toggleDay(addDays(openDay, e.key === "ArrowLeft" ? -1 : 1));
@@ -966,7 +1194,7 @@ async function start() {
   }
   // The iPhone may answer while the page is open.
   setInterval(() => { if (!$("app").hidden && !$("editor").open) refresh(); }, 60000);
-  setInterval(renderStatus, 30000);
+  setInterval(() => { renderStatus(); if (!draw?.down) updateNow(); }, 30000);
 }
 
 start();

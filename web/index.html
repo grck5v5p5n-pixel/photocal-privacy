@@ -41,11 +41,13 @@
       <div class="side right">
         <button class="glass round" id="menuBtn" aria-haspopup="menu" aria-label="메뉴"><i class="dots"></i></button>
         <button class="glass pill today" id="today" data-t="today"></button>
+        <button class="glass round" id="dayBtn" aria-controls="dayPane"><i class="pane-icon"></i></button>
       </div>
     </div>
     <div class="weekdays" id="weekdays"></div>
   </header>
   <main id="grid" class="grid"></main>
+  <aside id="dayPane" class="day-pane"></aside>
   <footer id="demo" class="demo glass" hidden>
     <span data-t="demoLabel"></span>
     <button id="wake" class="pill ink" data-t="demoWake"></button>
@@ -77,7 +79,7 @@
 <dialog id="editor" class="sheet">
   <form method="dialog" id="editorForm">
     <div class="sheet-head">
-      <button value="cancel" formnovalidate class="link" data-t="cancel"></button>
+      <button type="button" value="cancel" id="cancel" class="link" data-t="cancel"></button>
       <h2 id="editorTitle"></h2>
       <button value="save" id="save" class="link strong" data-t="save"></button>
     </div>
