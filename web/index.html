@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>포토 캘린더</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="signin" class="signin" hidden>
+  <div class="signin-card">
+    <div class="logo" aria-hidden="true"></div>
+    <h1 data-t="appName"></h1>
+    <p data-t="signinBody"></p>
+    <div id="apple-sign-in-button"></div>
+    <button id="mock-signin" class="primary" hidden data-t="signinButton"></button>
+    <p class="fine" data-t="signinFine"></p>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <button class="icon" id="prev" aria-label="Previous month">‹</button>
+    <h1 id="title"></h1>
+    <button class="icon" id="next" aria-label="Next month">›</button>
+    <button class="pill" id="today" data-t="today"></button>
+    <div class="spacer"></div>
+    <span id="status" class="status"></span>
+    <div id="apple-sign-out-button"></div>
+    <button class="pill quiet" id="signout" hidden data-t="signout"></button>
+  </header>
+  <div class="weekdays" id="weekdays"></div>
+  <main id="grid" class="grid"></main>
+  <footer id="demo" class="demo" hidden>
+    <span data-t="demoLabel"></span>
+    <button id="wake" class="pill" data-t="demoWake"></button>
+    <button id="phoneEdit" class="pill quiet" data-t="demoEdit"></button>
+    <button id="reset" class="pill quiet" data-t="demoReset"></button>
+  </footer>
+</div>
+
+<dialog id="editor">
+  <form method="dialog" id="editorForm">
+    <h2 id="editorTitle"></h2>
+    <label><span data-t="fTitle"></span><input name="title" autocomplete="off"></label>
+    <label class="row"><input type="checkbox" name="isAllDay"><span data-t="fAllDay"></span></label>
+    <div class="two">
+      <label><span data-t="fStart"></span><input name="start" type="datetime-local"></label>
+      <label><span data-t="fEnd"></span><input name="end" type="datetime-local"></label>
+    </div>
+    <label><span data-t="fCalendar"></span><select name="calendarID"></select></label>
+    <label><span data-t="fLocation"></span><input name="location" autocomplete="off"></label>
+    <label><span data-t="fNotes"></span><textarea name="notes" rows="3"></textarea></label>
+    <p id="editorNote" class="fine"></p>
+    <div class="actions">
+      <button type="button" id="delete" class="danger" data-t="delete"></button>
+      <div class="spacer"></div>
+      <button value="cancel" formnovalidate class="pill quiet" data-t="cancel"></button>
+      <button value="save" id="save" class="primary" data-t="save"></button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
