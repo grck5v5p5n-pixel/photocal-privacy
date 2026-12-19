@@ -2,7 +2,8 @@ import { CONFIG } from "./config.js";
 import { CloudKitBridge, MockBridge } from "./bridge.js";
 
 // Photo Calendar on the web: a month grid made for a big screen. The months run one under another; a day
-// lists its events by name and time, all-day ones and those over several days as filled bars. The
+// draws its events as the app does, a line in the calendar's colour with the event's hours solid and its
+// start time on the line, and all-day ones as filled bars. The
 // calendars are at the side, to show or hide, and the open day is an hour timeline under its week
 // (PhotoCalendar/Views/Calendar/DayTimelineView).
 
@@ -149,6 +150,27 @@ const lastDay = (e) => startOfDay(new Date(Math.max(e.end.getTime() - 1, e.start
 const calendar = (id) => data.calendars.find((c) => c.id === id) ?? { colorHex: "#8E8E93", title: "", isWritable: false };
 const color = (e) => calendar(e.calendarID).colorHex || "#8E8E93";
 
+/** Where an event's bar sits in a day, as fractions of its width, on the app's hour scale (EventBarScale). */
+function span(e, day) {
+  let a = data.layout?.barStart ?? 6, b = data.layout?.barEnd ?? 24;
+  a = Math.min(Math.max(a, 0), 20); b = Math.min(Math.max(b, a + 4), 24);
+  const dayStart = startOfDay(day), next = addDays(dayStart, 1);
+  if (e.isAllDay) return { lo: 0, hi: 1, outside: false };
+  const hours = (d) => d.getHours() + d.getMinutes() / 60;
+  const s = e.start > dayStart ? hours(e.start) : null;
+  const en = e.end < next ? hours(e.end) : null;
+  const f = (h) => Math.min(Math.max((h - a) / (b - a), 0), 1);
+  if (s != null && s >= b) return { lo: 1, hi: 1, outside: true };
+  if (en != null && en <= a) return { lo: 0, hi: 0, outside: true };
+  return { lo: s == null ? 0 : f(s), hi: en == null ? 1 : f(en), outside: false };
+}
+/** "19" or "9:30": a timed event's start, on the day it starts. */
+function startLabel(e, day) {
+  if (e.isAllDay || !sameDay(e.start, day)) return null;
+  const h = e.start.getHours(), m = e.start.getMinutes();
+  return m ? `${h}:${p2(m)}` : `${h}`;
+}
+
 /** Black or white, whichever reads better on a calendar's colour. */
 function inkOn(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -246,24 +268,43 @@ function weekEvents(dates, inMonth, days, today) {
   return layer;
 }
 
-/** One event in a week: a filled bar if it is all-day or covers several days, else its colour, its name and its time. */
+/** One event in a week: a filled bar if it is all-day, else its line over the days it covers and its name under it. */
 function chip(e, dates, from, to, row, today) {
   const b = document.createElement("button");
-  const bar = e.isAllDay || !sameDay(e.start, lastDay(e));
   const starts = sameDay(e.start, dates[from]), ends = sameDay(lastDay(e), dates[to]);
-  b.className = `ev ${bar ? "bar" : "timed"}${starts ? "" : " jl"}${ends ? "" : " jr"}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`
+  b.className = `ev ${e.isAllDay ? "bar" : "timed"}${starts ? "" : " jl"}${ends ? "" : " jr"}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`
     + (from === to && sameDay(dates[from], today) ? " on-today" : "");
   b.tabIndex = -1; // by keyboard: open the day, its events are there
   b.dataset.from = from;
   b.dataset.to = to;
   const c = color(e);
   b.style.cssText = `--c:${c};--on:${inkOn(c)};grid-area:${row + 1}/${from + 1}/auto/span ${to - from + 1}`;
-  const time = !e.isAllDay && starts ? clock(e.start) : "";
-  b.innerHTML = `<span class="tt">${escape(e.title)}</span>${time ? `<time>${time}</time>` : ""}`;
+  b.innerHTML = `${e.isAllDay ? "" : track(e, dates, from, to)}<span class="tt">${escape(e.title)}</span>`;
   b.title = [e.title, e.isAllDay ? t.allDay : `${clock(e.start)} – ${clock(e.end)}`, e.location, calendar(e.calendarID).title, e.waiting ? t.waiting : ""].filter(Boolean).join("\n");
   // A new event the iPhone doesn't have yet can't be opened: its day is.
   b.onclick = () => (e.id.startsWith("pending-") ? toggleDay(dates[from]) : openEditor(e, dates[from]));
   return b;
+}
+
+/** The app's line: each day's hours from side to side, the event's own solid, its start time where it starts. */
+function track(e, dates, from, to) {
+  const n = to - from + 1;
+  const first = span(e, dates[from]), last = span(e, dates[to]);
+  const s = { lo: first.lo / n, hi: (n - 1 + last.hi) / n, outside: n === 1 && first.outside };
+  const label = startLabel(e, dates[from]);
+  const pct = (x) => `${(x * 100).toFixed(2)}%`;
+  const solid = `solid${s.outside ? " outside" : ""}`;
+  if (!label) {
+    return `<div class="track"><span class="faint" style="left:0;right:0"></span>`
+      + `<span class="${solid}" style="left:${pct(Math.min(s.lo, 0.97))};right:${pct(1 - Math.max(s.hi, s.lo))}"></span></div>`;
+  }
+  const half = label.length * 2.9 + (label.includes(":") ? -0.6 : 0.4);
+  const at = `clamp(${half}px, ${pct(s.lo)}, calc(100% - ${half + 10}px))`; // with room for the solid part after it
+  const gap = half + 1.5;
+  return `<div class="track">${s.lo > 0.05 / n ? `<span class="faint" style="left:0;width:max(0px, calc(${at} - ${gap}px))"></span>` : ""}`
+    + (s.lo < 1 - 0.05 / n ? `<span class="faint" style="left:calc(${at} + ${gap}px);right:0"></span>` : "")
+    + `<span class="${solid}" style="left:max(min(${pct(s.lo)}, calc(100% - 8px)), calc(${at} + ${gap}px));right:${pct(1 - s.hi)};min-width:8px"></span>`
+    + `<b style="left:${at}">${label}</b></div>`;
 }
 
 // MARK: The side: calendars to show or hide, by account
