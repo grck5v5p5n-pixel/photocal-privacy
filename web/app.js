@@ -39,6 +39,7 @@ const KO = {
   ago: (m) => (m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`),
   calendars: "캘린더", lunar: "음력 날짜", sidebar: "캘린더 목록", otherSource: "기타",
   newOn: (d) => `새로운 일정 · ${d}`, dayCount: (n) => `${n}일`,
+  theme: "화면 모양", themes: { system: "자동", light: "라이트", dark: "다크" },
   dayPane: "하루 패널", close: "닫기", yesterday: "어제", tomorrow: "내일", lunarDay: (d) => `음력 ${d}`,
   upcoming: "다가오는 일정", noUpcoming: "앞으로 7일 동안 일정이 없어요.", ongoing: "진행 중",
   inTime: (m) => (m < 1 ? "곧" : m < 60 ? `${m}분 뒤` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""} 뒤`),
@@ -65,7 +66,7 @@ const narrow = matchMedia("(max-width: 760px)");
 const wide = matchMedia("(min-width: 1200px)"); // room for the day at the side
 
 // How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates, the side list, the day.
-const prefs = { hidden: [], folded: [], lunar: true, side: true, day: true, ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
+const prefs = { hidden: [], folded: [], lunar: true, side: true, day: true, theme: "system", ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
 function setPrefs(change) {
   Object.assign(prefs, change);
   localStorage.setItem("photocal-web-prefs", JSON.stringify(prefs));
@@ -1124,6 +1125,15 @@ async function start() {
   $("sideBtn").setAttribute("aria-label", t.sidebar);
   $("side").onclick = (ev) => { ev.stopPropagation(); closePopovers(); };
   $("lunar").onchange = () => { setPrefs({ lunar: $("lunar").checked }); render(); };
+  $("theme").setAttribute("aria-label", t.theme);
+  for (const [value, name] of Object.entries(t.themes)) {
+    const label = document.createElement("label");
+    label.innerHTML = `<input type="radio" name="theme" value="${value}"><span>${name}</span>`;
+    const input = label.firstChild;
+    input.checked = prefs.theme === value;
+    input.onchange = () => { setPrefs({ theme: value }); applyTheme(); };
+    $("theme").append(label);
+  }
   $("dayBtn").onclick = toggleDayPane;
   $("dayBtn").setAttribute("aria-label", t.dayPane);
   $("dayPane").setAttribute("aria-label", t.dayPane);
