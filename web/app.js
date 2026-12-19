@@ -23,6 +23,7 @@ const KO = {
   repeatingNote: "반복 일정이에요. 이 일정만 바뀌어요.",
   waitNote: "iPhone이 다음에 포토 캘린더를 깨울 때 캘린더에 반영돼요.",
   sendFailed: (title) => `"${title}"을(를) 보내지 못했어요. 잠시 후 다시 해 주세요.`,
+  loadFailed: "iCloud에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.", retry: "다시 시도",
   addEvent: "일정 추가", timelineHint: "시간을 누르면 그 시간에 일정을 만들어요.",
   updated: (t) => `iPhone에서 ${t} 업데이트`, pending: (n) => `<b>${n}개 대기 중</b>`,
   never: "아직 iPhone에서 받은 일정이 없어요",
@@ -41,7 +42,9 @@ const weekdayNames = ["일", "월", "화", "수", "목", "금", "토"];
 
 // MARK: State
 
-const bridge = CONFIG.apiToken ? new CloudKitBridge(CONFIG) : new MockBridge();
+// `?demo` shows sample events with a simulated iPhone (also what Web/tests runs on).
+const demo = new URLSearchParams(location.search).has("demo");
+const bridge = CONFIG.apiToken && !demo ? new CloudKitBridge(CONFIG) : new MockBridge();
 let data = { calendars: [], events: [], requests: [], results: [], publishedAt: null, layout: {} };
 let openDay = null;
 let editing = null; // { event?, day }
@@ -300,7 +303,8 @@ function panel(day, list) {
   }
 
   // Lanes: an event goes in the first lane where it, and its words, fit after the one before.
-  const x = (d) => (Math.min(Math.max(d, dayStart), next) - dayStart) / 3600000 * HOUR;
+  // By the clock, not by time passed: a day clocks change on has 23 or 25 hours.
+  const x = (d) => (d <= dayStart ? 0 : d >= next ? 24 : d.getHours() + d.getMinutes() / 60) * HOUR;
   const lanes = [];
   const placed = timed.map((e) => {
     const x0 = x(e.start), x1 = Math.max(x(e.end), x0 + 6);
@@ -444,7 +448,7 @@ function openEditor(event, day, at) {
   const end = event?.end ?? new Date(start.getTime() + 3600000);
   f.title.value = event?.title ?? "";
   f.isAllDay.checked = event?.isAllDay ?? false;
-  setAllDay(f.isAllDay.checked, start, event?.isAllDay ? addDays(end, -1) : end);
+  setAllDay(f.isAllDay.checked, start, event?.isAllDay ? lastDay(event) : end);
   f.calendarID.value = event?.calendarID ?? (writable.find((c) => c.isDefault) ?? writable[0])?.id ?? "";
   updateDot();
   f.location.value = event?.location ?? "";
@@ -460,12 +464,15 @@ function openEditor(event, day, at) {
   if (!locked && !event) f.title.focus();
 }
 
+const tidy = (s) => String(s ?? "").replace(/\r\n?/g, "\n").trim();
+
 function setAllDay(allDay, start, end) {
   const f = $("editorForm");
   for (const [input, d] of [[f.start, start], [f.end, end]]) {
     input.type = allDay ? "date" : "datetime-local";
     input.value = allDay ? dateInput(d) : localInput(d);
   }
+  f.lastStart = parseInput(f.start.value);
 }
 
 function updateDot() { $("calDot").style.setProperty("--c", calendar($("editorForm").calendarID.value).colorHex); }
@@ -474,8 +481,11 @@ function formValues() {
   const f = $("editorForm");
   const allDay = f.isAllDay.checked;
   let start = parseInput(f.start.value), end = parseInput(f.end.value);
+  // A cleared date: as it was.
+  if (isNaN(start)) start = new Date(f.lastStart);
+  if (isNaN(end)) end = new Date(start);
   if (allDay) { start = startOfDay(start); end = addDays(startOfDay(end), 1); }
-  if (!(end > start)) end = new Date(start.getTime() + (allDay ? 86400000 : 3600000));
+  if (!(end > start)) end = allDay ? addDays(start, 1) : new Date(start.getTime() + 3600000);
   return { title: f.title.value.trim(), isAllDay: allDay, start, end, calendarID: f.calendarID.value, location: f.location.value.trim(), notes: f.notes.value.trim() };
 }
 
@@ -493,7 +503,22 @@ async function submit(request, title) {
     toast(t.sendFailed(title), "#ff3b30");
     return;
   }
+  if (loading) await loading; // one that began before the request was saved
   await refresh();
+  if (data.requests.length) pollSoon();
+}
+
+// While the iPhone has something to carry out, its answer is looked for every few seconds.
+let polls = 0, pollTimer = null;
+function pollSoon() { polls = 0; schedulePoll(); }
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (polls >= 24) return; // two minutes; then once a minute again
+  pollTimer = setTimeout(async () => {
+    polls++;
+    if (!$("app").hidden && !$("editor").open) await refresh();
+    if (data.requests.length) schedulePoll();
+  }, 5000);
 }
 
 $("editor").addEventListener("close", async () => {
@@ -505,7 +530,8 @@ $("editor").addEventListener("close", async () => {
   const change = {};
   for (const k of Object.keys(v)) {
     const a = v[k], b = e[k];
-    if (a instanceof Date ? a.getTime() !== b?.getTime() : a !== (b ?? "")) change[k] = a;
+    // As the form shows them: it has no seconds, trims, and ends lines its own way.
+    if (a instanceof Date ? !b || localInput(a) !== localInput(b) : typeof a === "string" ? a !== tidy(b) : a !== !!b) change[k] = a;
   }
   if (!Object.keys(change).length) return;
   await submit({ kind: "update", eventID: e.id, seenModified: e.modified, ...change }, change.title ?? e.title);
@@ -521,6 +547,8 @@ $("editorForm").isAllDay.onchange = () => {
   const f = $("editorForm");
   const allDay = f.isAllDay.checked;
   let start = parseInput(f.start.value), end = parseInput(f.end.value);
+  if (isNaN(start)) start = new Date(f.lastStart);
+  if (isNaN(end)) end = new Date(start);
   if (!allDay) { start.setHours(9); end = new Date(start.getTime() + 3600000); }
   setAllDay(allDay, start, end);
 };
@@ -529,7 +557,9 @@ $("editorForm").start.onchange = () => {
   // The end moves with the start, keeping the length, as on iPhone.
   const f = $("editorForm");
   const start = parseInput(f.start.value), end = parseInput(f.end.value);
-  if (!(end > start)) setAllDay(f.isAllDay.checked, start, f.isAllDay.checked ? start : new Date(start.getTime() + 3600000));
+  if (isNaN(start)) return; // cleared, or half typed
+  const length = Math.max(end - (f.lastStart ?? start), 0);
+  setAllDay(f.isAllDay.checked, start, f.isAllDay.checked ? addDays(start, Math.round(length / 86400000)) : new Date(start.getTime() + (length || 3600000)));
 };
 
 // MARK: Results the iPhone sent back
@@ -538,12 +568,17 @@ function announce() {
   for (const r of data.results) {
     if (seenResults.has(r.requestID)) continue;
     seenResults.add(r.requestID);
-    const title = requestTitles[r.requestID] ?? data.events.find((e) => e.id === r.eventID)?.title ?? "";
+    // Only answers to what was asked here: a browser signed in for the first time would otherwise
+    // show a week of them at once.
+    const title = requestTitles[r.requestID];
+    if (title === undefined) continue;
+    delete requestTitles[r.requestID];
     const why = t.reasons[r.reason] ?? r.reason;
     toast(r.status === "applied" ? t.applied(title) : r.status === "conflict" ? t.conflict(title) : t.failed(title, why),
       r.status === "applied" ? "#34C759" : r.status === "conflict" ? "#F7C948" : "#FF453A");
   }
-  localStorage.setItem("photocal-web-seen", JSON.stringify([...seenResults].slice(-200)));
+  localStorage.setItem("photocal-web-seen", JSON.stringify([...seenResults].slice(-500)));
+  localStorage.setItem("photocal-web-titles", JSON.stringify(requestTitles));
 }
 
 function toast(text, c) {
@@ -557,12 +592,30 @@ function toast(text, c) {
 
 // MARK: Start
 
-async function refresh() {
-  data = await bridge.load();
-  data.layout ??= {};
-  announce();
-  render();
+let loading = null;
+
+/** Loads what is there now. One at a time: two at once would both read the same changes. */
+function refresh() {
+  loading ??= (async () => {
+    try {
+      const fresh = await bridge.load();
+      data = { ...fresh, layout: fresh.layout ?? {} };
+      $("problem").hidden = true;
+    } catch (error) {
+      console.error(error);
+      showProblem();
+      return;
+    } finally {
+      loading = null;
+    }
+    announce();
+    render();
+  })();
+  return loading;
 }
+
+/** What was loaded before stays; the bar says the connection failed and offers to try again. */
+function showProblem() { $("problem").hidden = false; }
 
 function showApp(signedIn) {
   $("signin").hidden = signedIn;
@@ -606,6 +659,7 @@ async function start() {
     }
   });
 
+  $("retry").onclick = () => refresh();
   if (bridge.kind === "mock") {
     $("mock-signin").hidden = false;
     $("signout").hidden = false;
@@ -621,10 +675,25 @@ async function start() {
     };
     $("reset").onclick = async () => { bridge.reset(); seenResults.clear(); await refresh(); };
   } else {
-    await bridge.init();
+    $("retry").onclick = () => location.reload();
+    try {
+      await bridge.init();
+    } catch (error) {
+      // Offline, or the page can't reach Apple: say so rather than stay blank.
+      console.error(error);
+      showProblem();
+      return;
+    }
   }
 
-  const user = await bridge.user();
+  let user;
+  try {
+    user = await bridge.user();
+  } catch (error) {
+    console.error(error);
+    showProblem();
+    return;
+  }
   showApp(!!user);
   if (user) {
     await refresh();

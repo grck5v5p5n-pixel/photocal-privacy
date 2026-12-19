@@ -154,6 +154,42 @@ export class MockBridge {
   reset() { this.state = seed(); this.publish(new Date(Date.now() - 4 * 60000)); }
 }
 
+// MARK: Days in another time zone
+
+// All-day events are midnights where the iPhone is. On a computer in another time zone they are moved
+// to the same days' midnights here, and back when they are sent.
+
+const parts = new Map();
+function wallClock(d, timeZone) {
+  if (!parts.has(timeZone)) {
+    parts.set(timeZone, new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", second: "numeric" }));
+  }
+  const p = Object.fromEntries(parts.get(timeZone).formatToParts(d).map((x) => [x.type, Number(x.value)]));
+  return [p.year, p.month - 1, p.day, p.hour, p.minute, p.second];
+}
+
+/** The same date and time on this computer's clock as `d` has on `timeZone`'s. */
+export function fromZone(d, timeZone) {
+  return timeZone && d ? new Date(...wallClock(d, timeZone)) : d;
+}
+
+/** The other way: the moment `timeZone`'s clock shows what this computer's shows at `d`. */
+export function toZone(d, timeZone) {
+  if (!timeZone || !d) return d;
+  const want = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+  let t = want;
+  // Twice: the first guess may be on the other side of a clock change.
+  for (let i = 0; i < 2; i++) t += want - Date.UTC(...wallClock(new Date(t), timeZone));
+  return new Date(t);
+}
+
+/** The iPhone's time zone if it isn't this computer's, or undefined (also from an app that sends none). */
+function otherZone(timeZone) {
+  if (!timeZone || timeZone === Intl.DateTimeFormat().resolvedOptions().timeZone) return undefined;
+  try { new Intl.DateTimeFormat("en-US", { timeZone }); return timeZone; } catch { return undefined; }
+}
+
 // MARK: CloudKit
 
 const value = (v) => (v instanceof Date ? v.getTime() : typeof v === "boolean" ? (v ? 1 : 0) : v);
@@ -218,12 +254,15 @@ export class CloudKitBridge {
     const f = (r, k) => r.fields[k]?.value;
     const date = (r, k) => (f(r, k) != null ? new Date(f(r, k)) : null);
     await this.fetchChanges();
-    const [cals, events, results, states] = ["BridgeCalendar", "BridgeEvent", "BridgeResult", "BridgeState"].map((t) => this.ofType(t));
+    const [cals, eventRecords, results, states] = ["BridgeCalendar", "BridgeEvent", "BridgeResult", "BridgeState"].map((t) => this.ofType(t));
     const requests = this.ofType("BridgeRequest").sort((a, b) => (f(a, "createdAt") ?? 0) - (f(b, "createdAt") ?? 0));
+    this.zone = states[0] ? otherZone(f(states[0], "timeZone")) : undefined;
+    const days = (e) => (e.isAllDay ? { ...e, start: fromZone(e.start, this.zone), end: fromZone(e.end, this.zone) } : e);
+    this.allDay = new Map(eventRecords.map((r) => [f(r, "eventID"), !!f(r, "isAllDay")]));
     return {
       calendars: cals.map((r) => ({ id: f(r, "calendarID"), title: f(r, "title"), colorHex: f(r, "colorHex"),
         sourceTitle: f(r, "sourceTitle"), isWritable: !!f(r, "isWritable"), isDefault: !!f(r, "isDefault") })),
-      events: events.map((r) => ({ id: f(r, "eventID"), externalID: f(r, "externalID"), calendarID: f(r, "calendarID"),
+      events: eventRecords.map((r) => days({ id: f(r, "eventID"), externalID: f(r, "externalID"), calendarID: f(r, "calendarID"),
         title: f(r, "title") ?? "", start: date(r, "start"), end: date(r, "end"), isAllDay: !!f(r, "isAllDay"),
         location: f(r, "location") ?? "", notes: f(r, "notes") ?? "", isRepeating: !!f(r, "isRepeating"),
         isReadOnly: !!f(r, "isReadOnly"), modified: date(r, "modified") })),
@@ -236,14 +275,20 @@ export class CloudKitBridge {
         for (const k of ["eventID", "calendarID", "title", "location", "notes"]) if (f(r, k) != null) out[k] = f(r, k);
         for (const k of ["start", "end", "seenModified", "createdAt"]) if (f(r, k) != null) out[k] = date(r, k);
         if (f(r, "isAllDay") != null) out.isAllDay = !!f(r, "isAllDay");
-        return out;
+        return this.isAllDayRequest(out) ? { ...out, start: fromZone(out.start, this.zone), end: fromZone(out.end, this.zone) } : out;
       }),
       results: results.map((r) => ({ requestID: f(r, "requestID"), status: f(r, "status"), reason: f(r, "reason") ?? "",
         eventID: f(r, "eventID") ?? null, finishedAt: date(r, "finishedAt") })),
     };
   }
 
+  /** A change's dates are days if the event is all-day after it. */
+  isAllDayRequest(r) { return r.isAllDay ?? this.allDay?.get(r.eventID) ?? false; }
+
   async submit(request) {
+    if (this.isAllDayRequest(request)) {
+      request = { ...request, start: toZone(request.start, this.zone), end: toZone(request.end, this.zone) };
+    }
     const fields = {};
     for (const [k, v] of Object.entries(request)) {
       if (k === "id" || v === undefined || v === null) continue;
