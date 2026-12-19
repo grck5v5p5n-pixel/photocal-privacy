@@ -3,7 +3,7 @@ import { CloudKitBridge, MockBridge } from "./bridge.js";
 
 // Photo Calendar on the web: a month grid made for a big screen. The months run one under another; a day
 // draws its events as the app does, a line in the calendar's colour with the event's hours solid and its
-// start time on the line, and all-day ones as filled bars. The
+// start time on the line; an all-day event's line is solid from end to end. The
 // calendars are at the side, to show or hide, and the open day is an hour timeline under its week
 // (PhotoCalendar/Views/Calendar/DayTimelineView).
 
@@ -268,25 +268,24 @@ function weekEvents(dates, inMonth, days, today) {
   return layer;
 }
 
-/** One event in a week: a filled bar if it is all-day, else its line over the days it covers and its name under it. */
+/** One event in a week: its line over the days it covers, and its name under it. */
 function chip(e, dates, from, to, row, today) {
   const b = document.createElement("button");
   const starts = sameDay(e.start, dates[from]), ends = sameDay(lastDay(e), dates[to]);
-  b.className = `ev ${e.isAllDay ? "bar" : "timed"}${starts ? "" : " jl"}${ends ? "" : " jr"}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`
+  b.className = `ev ${e.isAllDay ? "allday-ev" : "timed"}${starts ? "" : " jl"}${ends ? "" : " jr"}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`
     + (from === to && sameDay(dates[from], today) ? " on-today" : "");
   b.tabIndex = -1; // by keyboard: open the day, its events are there
   b.dataset.from = from;
   b.dataset.to = to;
-  const c = color(e);
-  b.style.cssText = `--c:${c};--on:${inkOn(c)};grid-area:${row + 1}/${from + 1}/auto/span ${to - from + 1}`;
-  b.innerHTML = `${e.isAllDay ? "" : track(e, dates, from, to)}<span class="tt">${escape(e.title)}</span>`;
+  b.style.cssText = `--c:${color(e)};grid-area:${row + 1}/${from + 1}/auto/span ${to - from + 1}`;
+  b.innerHTML = `${track(e, dates, from, to)}<span class="tt">${escape(e.title)}</span>`;
   b.title = [e.title, e.isAllDay ? t.allDay : `${clock(e.start)} – ${clock(e.end)}`, e.location, calendar(e.calendarID).title, e.waiting ? t.waiting : ""].filter(Boolean).join("\n");
   // A new event the iPhone doesn't have yet can't be opened: its day is.
   b.onclick = () => (e.id.startsWith("pending-") ? toggleDay(dates[from]) : openEditor(e, dates[from]));
   return b;
 }
 
-/** The app's line: each day's hours from side to side, the event's own solid, its start time where it starts. */
+/** The app's line: each day's hours from side to side, the event's own solid, its start time where it starts. All-day, all of it is solid. */
 function track(e, dates, from, to) {
   const n = to - from + 1;
   const first = span(e, dates[from]), last = span(e, dates[to]);
