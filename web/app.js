@@ -1,9 +1,10 @@
 import { CONFIG } from "./config.js";
 import { CloudKitBridge, MockBridge } from "./bridge.js";
 
-// Photo Calendar's Calendar mode on the web: the months one under another, each day's events as a line
-// in the calendar's colour with the event's hours solid and its start time on the line, and the open day
-// under its week as an hour timeline (PhotoCalendar/Views/Calendar: DayCell, EventViews, DayTimelineView).
+// Photo Calendar on the web: a month grid made for a big screen. The months run one under another; a day
+// lists its events by name and time, all-day ones and those over several days as filled bars. The
+// calendars are at the side, to show or hide, and the open day is an hour timeline under its week
+// (PhotoCalendar/Views/Calendar/DayTimelineView).
 
 // MARK: Words
 
@@ -34,6 +35,7 @@ const KO = {
   reasons: { missing: "일정이 없어졌어요", "read only": "바꿀 수 없는 캘린더예요", incomplete: "시간이 비어 있어요" },
   phoneEdited: (t) => `iPhone에서 ‘${t}’ 제목을 바꿨어요 (아직 웹엔 안 보임). 웹에서 같은 일정을 고친 뒤 iPhone을 깨우면 충돌이 나요.`,
   ago: (m) => (m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`),
+  calendars: "캘린더", lunar: "음력 날짜", sidebar: "캘린더 목록", otherSource: "기타",
   year: (y) => `${y}년`, month: (m) => `${m + 1}월`,
 };
 const t = KO;
@@ -54,6 +56,15 @@ const timelineScroll = new Map(); // where each open day's timeline was scrolled
 const seenResults = new Set(JSON.parse(localStorage.getItem("photocal-web-seen") ?? "[]"));
 const narrow = matchMedia("(max-width: 760px)");
 
+// How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates, the side list.
+const prefs = { hidden: [], folded: [], lunar: true, side: true, ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
+function setPrefs(change) {
+  Object.assign(prefs, change);
+  localStorage.setItem("photocal-web-prefs", JSON.stringify(prefs));
+}
+const toggled = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+let drawer = false; // on a phone the side list slides over the calendar
+
 const $ = (id) => document.getElementById(id);
 
 // MARK: Dates
@@ -70,6 +81,15 @@ function dateInput(d) { return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(
 function parseInput(v) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { const [y, m, d] = v.split("-").map(Number); return new Date(y, m - 1, d); }
   return new Date(v);
+}
+const lunarFormat = new Intl.DateTimeFormat("en-u-ca-dangi", { month: "numeric", day: "numeric" });
+/** The Korean lunar date ("11.15", "윤6.1") on its 1st and every fifth day, as paper calendars have it. */
+function lunarLabel(d) {
+  if (lunarFormat.resolvedOptions().calendar !== "dangi") return "";
+  const part = Object.fromEntries(lunarFormat.formatToParts(d).map((x) => [x.type, x.value]));
+  const day = Number(part.day);
+  if (day !== 1 && day % 5) return "";
+  return `${/bis/.test(part.month) ? "윤" : ""}${parseInt(part.month)}.${day}`;
 }
 const timeFormat = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
 const hourFormat = new Intl.DateTimeFormat(locale, { hour: "numeric" });
@@ -106,7 +126,7 @@ function shownEvents() {
       e.waiting = r.id;
     }
   }
-  return [...byID.values()].filter((e) => e.start && e.end);
+  return [...byID.values()].filter((e) => e.start && e.end && !prefs.hidden.includes(e.calendarID));
 }
 
 /** Each day's events. All-day events end at midnight after their last day; timed ones ending at midnight stay on their day. */
@@ -129,38 +149,25 @@ const lastDay = (e) => startOfDay(new Date(Math.max(e.end.getTime() - 1, e.start
 const calendar = (id) => data.calendars.find((c) => c.id === id) ?? { colorHex: "#8E8E93", title: "", isWritable: false };
 const color = (e) => calendar(e.calendarID).colorHex || "#8E8E93";
 
-/** Where an event's bar sits in a day, as fractions of its width, on the app's hour scale (EventBarScale). */
-function span(e, day) {
-  let a = data.layout?.barStart ?? 6, b = data.layout?.barEnd ?? 24;
-  a = Math.min(Math.max(a, 0), 20); b = Math.min(Math.max(b, a + 4), 24);
-  const dayStart = startOfDay(day), next = addDays(dayStart, 1);
-  if (e.isAllDay) return { lo: 0, hi: 1, outside: false };
-  const hours = (d) => d.getHours() + d.getMinutes() / 60;
-  const s = e.start > dayStart ? hours(e.start) : null;
-  const en = e.end < next ? hours(e.end) : null;
-  const f = (h) => Math.min(Math.max((h - a) / (b - a), 0), 1);
-  if (s != null && s >= b) return { lo: 1, hi: 1, outside: true };
-  if (en != null && en <= a) return { lo: 0, hi: 0, outside: true };
-  return { lo: s == null ? 0 : f(s), hi: en == null ? 1 : f(en), outside: false };
+/** Black or white, whichever reads better on a calendar's colour. */
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.36 ? "#111113" : "#ffffff";
 }
-/** "19" or "9:30": a timed event's start, on the day it starts. */
-function startLabel(e, day) {
-  if (e.isAllDay || !sameDay(e.start, day)) return null;
-  const h = e.start.getHours(), m = e.start.getMinutes();
-  return m ? `${h}:${p2(m)}` : `${h}`;
-}
+/** "19:00": a timed event's start. */
+const clock = (d) => `${d.getHours()}:${p2(d.getMinutes())}`;
 
 // MARK: Drawing the months
 
 function render() {
   const fw = firstWeekday();
-  $("weekdays").innerHTML = Array.from({ length: 7 }, (_, i) => `<div>${weekdayNames[(fw + i) % 7]}</div>`).join("");
+  $("weekdays").innerHTML = Array.from({ length: 7 }, (_, i) => `<div${(fw + i) % 7 ? "" : ` class="sun"`}>${weekdayNames[(fw + i) % 7]}</div>`).join("");
+  renderSide();
   const days = eventsByDay(shownEvents());
   const { from, to } = monthRange();
   const grid = $("grid");
   const scrollY = window.scrollY;
   grid.innerHTML = "";
-  grid.classList.toggle("dimmed", !!openDay);
   for (let m = from; m <= to; m = addMonths(m, 1)) grid.appendChild(monthBlock(m, days));
   if (firstRender) {
     firstRender = false;
@@ -186,85 +193,125 @@ function monthBlock(month, days) {
   for (let weekStart = first; weekStart.getMonth() === month.getMonth() || weekStart < month; weekStart = addDays(weekStart, 7)) {
     const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
     const inMonth = dates.map((d) => d.getMonth() === month.getMonth());
-    const rows = weekRows(dates, inMonth, days);
     const week = document.createElement("div");
     week.className = "week";
     let openHere = null;
     dates.forEach((day, i) => {
-      if (!inMonth[i]) { week.insertAdjacentHTML("beforeend", `<div class="day blank" aria-hidden="true"></div>`); return; }
-      const list = days.get(key(day)) ?? [];
       const cell = document.createElement("div");
-      cell.className = "day";
+      cell.style.gridColumn = i + 1;
+      week.appendChild(cell);
+      if (!inMonth[i]) { cell.className = "day blank"; cell.setAttribute("aria-hidden", "true"); return; }
+      const list = days.get(key(day)) ?? [];
+      cell.className = `day${day.getDay() ? "" : " sun"}`;
       cell.tabIndex = 0;
       cell.setAttribute("role", "button");
       if (sameDay(day, today)) cell.classList.add("today");
       if (sameDay(day, openDay)) { cell.classList.add("open"); openHere = day; }
       cell.setAttribute("aria-label", `${sameDay(day, today) ? `${t.today}, ` : ""}${dayTitle(day)}${list.length ? `, ${list.map((e) => e.title).join(", ")}` : ""}`);
-      cell.innerHTML = `<div class="date">${day.getDate()}</div>` + dayEvents(day, i, rows[i], list.length, inMonth);
+      const lunar = prefs.lunar ? lunarLabel(day) : "";
+      cell.innerHTML = `<div class="date">${lunar ? `<small>${lunar}</small>` : ""}<span>${day.getDate()}</span></div>`;
       cell.onclick = () => toggleDay(day);
       cell.ondblclick = () => openEditor(null, day);
       cell.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleDay(day); } };
-      week.appendChild(cell);
     });
+    week.appendChild(weekEvents(dates, inMonth, days, today));
     block.appendChild(week);
     if (openHere) block.appendChild(panel(openHere, days.get(key(openHere)) ?? []));
   }
   return block;
 }
 
-/** A week's events in rows, each event in the same row on every day it covers (as in the app). */
-function weekRows(dates, inMonth, days) {
+/** A week's events, over its days: each in one row, as wide as the days it covers. A click between them reaches the day. */
+function weekEvents(dates, inMonth, days, today) {
+  const layer = document.createElement("div");
+  layer.className = "events";
   const seen = new Map();
-  dates.forEach((d, i) => { if (inMonth[i]) for (const e of days.get(key(d)) ?? []) if (!seen.has(e.id)) seen.set(e.id, { e, cols: [] }); });
-  dates.forEach((d, i) => { if (inMonth[i]) for (const e of days.get(key(d)) ?? []) seen.get(e.id).cols.push(i); });
-  const items = [...seen.values()].sort((a, b) => (b.cols.length > 1) - (a.cols.length > 1) || order(a.e, b.e));
-  const rows = dates.map(() => []);
-  for (const { e, cols } of items) {
-    let r = 0;
-    while (cols.some((c) => rows[c][r])) r++;
-    for (const c of cols) rows[c][r] = e;
+  dates.forEach((d, i) => {
+    if (inMonth[i]) for (const e of days.get(key(d)) ?? []) (seen.get(e.id) ?? seen.set(e.id, { e, from: i }).get(e.id)).to = i;
+  });
+  const items = [...seen.values()].sort((a, b) => (b.to > b.from) - (a.to > a.from) || order(a.e, b.e));
+  const maxRows = narrow.matches ? 5 : 8;
+  const taken = [], hidden = Array(7).fill(0);
+  for (const { e, from, to } of items) {
+    const cols = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    let row = 0;
+    while (cols.some((c) => taken[row]?.[c])) row++;
+    for (const c of cols) (taken[row] ??= [])[c] = true;
+    if (row >= maxRows) { for (const c of cols) hidden[c]++; continue; }
+    layer.appendChild(chip(e, dates, from, to, row, today));
   }
-  return rows;
+  hidden.forEach((n, c) => {
+    if (n) layer.insertAdjacentHTML("beforeend", `<div class="more${sameDay(dates[c], today) ? " on-today" : ""}" data-from="${c}" data-to="${c}" style="grid-area:${maxRows + 1}/${c + 1}">+${n}</div>`);
+  });
+  return layer;
 }
 
-const MAX_ROWS = 3;
-
-function dayEvents(day, col, row, total, inMonth) {
-  const shown = row.slice(0, MAX_ROWS);
-  const hidden = total - shown.filter(Boolean).length;
-  let html = `<div class="events">`;
-  for (let r = 0; r < shown.length; r++) {
-    const e = shown[r];
-    html += e ? chip(e, day, col, inMonth) : `<div class="ev spacer"></div>`;
-  }
-  if (hidden > 0) html += `<div class="more">+${hidden}</div>`;
-  return html + `</div>`;
+/** One event in a week: a filled bar if it is all-day or covers several days, else its colour, its name and its time. */
+function chip(e, dates, from, to, row, today) {
+  const b = document.createElement("button");
+  const bar = e.isAllDay || !sameDay(e.start, lastDay(e));
+  const starts = sameDay(e.start, dates[from]), ends = sameDay(lastDay(e), dates[to]);
+  b.className = `ev ${bar ? "bar" : "timed"}${starts ? "" : " jl"}${ends ? "" : " jr"}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`
+    + (from === to && sameDay(dates[from], today) ? " on-today" : "");
+  b.tabIndex = -1; // by keyboard: open the day, its events are there
+  b.dataset.from = from;
+  b.dataset.to = to;
+  const c = color(e);
+  b.style.cssText = `--c:${c};--on:${inkOn(c)};grid-area:${row + 1}/${from + 1}/auto/span ${to - from + 1}`;
+  const time = !e.isAllDay && starts ? clock(e.start) : "";
+  b.innerHTML = `<span class="tt">${escape(e.title)}</span>${time ? `<time>${time}</time>` : ""}`;
+  b.title = [e.title, e.isAllDay ? t.allDay : `${clock(e.start)} – ${clock(e.end)}`, e.location, calendar(e.calendarID).title, e.waiting ? t.waiting : ""].filter(Boolean).join("\n");
+  // A new event the iPhone doesn't have yet can't be opened: its day is.
+  b.onclick = () => (e.id.startsWith("pending-") ? toggleDay(dates[from]) : openEditor(e, dates[from]));
+  return b;
 }
 
-/** One event in a day: its line, the hours it takes solid, its start time on the line, its title under it. */
-function chip(e, day, col, inMonth) {
-  const jl = !sameDay(startOfDay(e.start), day) && col > 0 && inMonth[col - 1];
-  const jr = !sameDay(lastDay(e), day) && col < 6 && inMonth[col + 1];
-  const s = span(e, day);
-  const label = startLabel(e, day);
-  const pct = (x) => `${(x * 100).toFixed(2)}%`;
-  let line;
-  const solidCls = `solid${s.outside ? " outside" : ""}${jl && s.lo === 0 ? " l" : ""}${jr && s.hi === 1 ? " r" : ""}`;
-  if (label) {
-    const half = label.length * 2.9 + (label.includes(":") ? -0.6 : 0.4);
-    const at = `clamp(${half}px, ${pct(s.lo)}, calc(100% - ${half}px))`;
-    const gap = half + 1.5;
-    line = (s.lo > 0.05 ? `<span class="faint l" style="left:0;width:max(0px, calc(${at} - ${gap}px))"></span>` : "")
-      + (s.lo < 0.95 ? `<span class="faint r" style="left:calc(${at} + ${gap}px);right:0"></span>` : "")
-      + `<span class="${solidCls}" style="left:max(${pct(s.lo)}, calc(${at} + ${gap}px));right:${pct(1 - s.hi)};min-width:0"></span>`
-      + `<b style="left:${at}">${label}</b>`;
-  } else {
-    line = `<span class="faint l r" style="left:0;right:0"></span>`
-      + `<span class="${solidCls}" style="left:${pct(Math.min(s.lo, 0.97))};right:${pct(1 - Math.max(s.hi, s.lo))}"></span>`;
+// MARK: The side: calendars to show or hide, by account
+
+function renderSide() {
+  document.body.classList.toggle("side-on", narrow.matches ? drawer : prefs.side);
+  $("sideBtn").setAttribute("aria-expanded", narrow.matches ? drawer : prefs.side);
+  const groups = new Map();
+  for (const c of data.calendars) {
+    const name = c.sourceTitle || t.otherSource;
+    (groups.get(name) ?? groups.set(name, []).get(name)).push(c);
   }
-  const cls = `ev${jl ? " jl" : ""}${jr ? " jr" : ""}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`;
-  return `<div class="${cls}" style="--c:${color(e)}"><div class="track">${line}</div><div class="tt">${escape(e.title)}</div></div>`;
+  const list = $("calendars");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  list.innerHTML = "";
+  for (const [name, cals] of [...groups].sort((a, b) => a[0].localeCompare(b[0], locale))) {
+    const folded = prefs.folded.includes(name);
+    const head = document.createElement("button");
+    head.className = "source";
+    head.dataset.id = `source-${name}`;
+    head.setAttribute("aria-expanded", !folded);
+    head.innerHTML = `<span>${escape(name)}</span><i class="chev"></i>`;
+    head.onclick = () => { setPrefs({ folded: toggled(prefs.folded, name) }); renderSide(); };
+    list.appendChild(head);
+    if (folded) continue;
+    for (const c of cals.sort((a, b) => a.title.localeCompare(b.title, locale))) {
+      const row = document.createElement("label");
+      row.className = "cal";
+      row.style.setProperty("--c", c.colorHex || "#8E8E93");
+      row.innerHTML = `<input type="checkbox"><span>${escape(c.title)}</span>`;
+      const box = row.firstChild;
+      box.style.setProperty("--on", inkOn(c.colorHex || "#8E8E93"));
+      box.dataset.id = c.id;
+      box.checked = !prefs.hidden.includes(c.id);
+      box.onchange = () => { setPrefs({ hidden: toggled(prefs.hidden, c.id) }); render(); };
+      list.appendChild(row);
+    }
+  }
+  if (focused) [...list.querySelectorAll("[data-id]")].find((x) => x.dataset.id === focused)?.focus();
+  $("lunar").checked = prefs.lunar;
 }
+
+function toggleSide() {
+  if (narrow.matches) drawer = !drawer; else setPrefs({ side: !prefs.side });
+  renderSide();
+  updateHeader();
+}
+function closeDrawer() { if (drawer) { drawer = false; renderSide(); } }
 
 function toggleDay(day) {
   openDay = sameDay(openDay, day) ? null : day;
@@ -525,6 +572,8 @@ $("editor").addEventListener("close", async () => {
   if ($("editor").returnValue !== "save" || !editing) return;
   const v = formValues();
   const e = editing.event;
+  // Not into a calendar that is hidden here: the event would seem lost.
+  if (prefs.hidden.includes(v.calendarID)) setPrefs({ hidden: toggled(prefs.hidden, v.calendarID) });
   if (!e) return submit({ kind: "create", ...v, title: v.title || t.untitled }, v.title || t.untitled);
   // Only what changed: the iPhone leaves the rest as it is.
   const change = {};
@@ -645,12 +694,17 @@ async function start() {
   $("pickNext").onclick = () => { pickYear++; drawPicker(); };
   $("menuBtn").onclick = (ev) => { ev.stopPropagation(); $("menu").hidden ? showPopover($("menu"), $("menuBtn"), "right") : closePopovers(); };
   for (const id of ["menu", "picker"]) $(id).onclick = (ev) => ev.stopPropagation();
-  document.addEventListener("click", closePopovers);
+  document.addEventListener("click", () => { closePopovers(); closeDrawer(); });
+  $("sideBtn").onclick = (ev) => { ev.stopPropagation(); closePopovers(); toggleSide(); };
+  $("sideBtn").setAttribute("aria-label", t.sidebar);
+  $("side").onclick = (ev) => { ev.stopPropagation(); closePopovers(); };
+  $("lunar").onchange = () => { setPrefs({ lunar: $("lunar").checked }); render(); };
+  narrow.addEventListener("change", () => { drawer = false; render(); });
   addEventListener("scroll", () => { closePopovers(); updateHeader(); }, { passive: true });
   addEventListener("resize", () => { closePopovers(); updateHeader(); });
   document.addEventListener("keydown", (e) => {
     if ($("editor").open || e.target.closest?.("input,textarea,select")) return;
-    if (e.key === "Escape") { closePopovers(); if (openDay) { openDay = null; render(); } }
+    if (e.key === "Escape") { closePopovers(); if (drawer) return closeDrawer(); if (openDay) { openDay = null; render(); } }
     if (openDay && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       toggleDay(addDays(openDay, e.key === "ArrowLeft" ? -1 : 1));

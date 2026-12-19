@@ -23,9 +23,14 @@
 </div>
 
 <div id="app" hidden>
+  <aside id="side" class="side-list">
+    <nav id="calendars" aria-label="캘린더"></nav>
+    <label class="cal option"><input type="checkbox" id="lunar" class="switch"><span data-t="lunar"></span></label>
+  </aside>
   <header class="top">
     <div class="bar">
       <div class="side left">
+        <button class="glass round" id="sideBtn" aria-controls="side"><i class="lines"></i></button>
         <span class="status" id="status"></span>
       </div>
       <div class="titles">

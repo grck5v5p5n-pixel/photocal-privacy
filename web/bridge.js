@@ -71,6 +71,9 @@ function seed(now = new Date()) {
     add(`standup@${Math.floor(start.getTime() / 1000)}`, "work", "주간 회의", start, end, { isRepeating: true });
   }
   add("review", "work", "분기 리뷰", at(d + 1, 14), at(d + 1, 15, 30), { location: "회의실 3" });
+  for (const [n, title, h] of [[-9, "택배 방문", 11], [-5, "저녁 약속", 19], [-1, "퇴근길 장보기", 18], [0, "점심 약속", 12], [0, "디자인 검토", 15], [1, "운동", 20],
+    [3, "가족 모임", 18], [6, "송년회", 19], [9, "미용실", 14], [12, "월세", 9]]) add(`more${n}-${h}`, n % 2 ? "home" : "work", title, at(d + n, h), at(d + n, h + 1));
+  for (const n of [-4, 5, 11]) { const [s, e] = allDay(d + n); add(`off${n}`, "off", "연차", s, e, { isAllDay: true }); }
   const [hs, he] = allDay(25 > d ? 25 : d + 5);
   add("holiday", "holidays", "공휴일", hs, he, { isAllDay: true, isReadOnly: true });
   return {
@@ -78,6 +81,7 @@ function seed(now = new Date()) {
       calendars: [
         { id: "home", title: "집", colorHex: "#FF6B61", sourceTitle: "iCloud", isWritable: true, isDefault: true },
         { id: "work", title: "회사", colorHex: "#4D96FF", sourceTitle: "Google", isWritable: true, isDefault: false },
+        { id: "off", title: "휴가", colorHex: "#B197FC", sourceTitle: "Google", isWritable: true, isDefault: false },
         { id: "holidays", title: "대한민국 공휴일", colorHex: "#34C77B", sourceTitle: "구독", isWritable: false, isDefault: false },
       ],
       events,
