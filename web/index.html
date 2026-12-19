@@ -2,62 +2,93 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <title>포토 캘린더</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div id="signin" class="signin" hidden>
-  <div class="signin-card">
+  <div class="signin-card glass">
     <div class="logo" aria-hidden="true"></div>
     <h1 data-t="appName"></h1>
     <p data-t="signinBody"></p>
     <div id="apple-sign-in-button"></div>
-    <button id="mock-signin" class="primary" hidden data-t="signinButton"></button>
+    <button id="mock-signin" class="pill ink" hidden data-t="signinButton"></button>
     <p class="fine" data-t="signinFine"></p>
   </div>
 </div>
 
 <div id="app" hidden>
   <header class="top">
-    <button class="icon" id="prev" aria-label="Previous month">‹</button>
-    <h1 id="title"></h1>
-    <button class="icon" id="next" aria-label="Next month">›</button>
-    <button class="pill" id="today" data-t="today"></button>
-    <div class="spacer"></div>
-    <span id="status" class="status"></span>
-    <div id="apple-sign-out-button"></div>
-    <button class="pill quiet" id="signout" hidden data-t="signout"></button>
+    <div class="bar">
+      <div class="side left">
+        <span class="status" id="status"></span>
+      </div>
+      <div class="titles">
+        <button class="year" id="yearBtn" aria-haspopup="dialog"><span id="yearText"></span><i class="chev"></i></button>
+        <button class="month" id="monthBtn" aria-haspopup="dialog"><span id="monthText"></span><i class="chev"></i></button>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="side right">
+        <button class="glass round" id="menuBtn" aria-haspopup="menu" aria-label="메뉴"><i class="dots"></i></button>
+        <button class="glass pill today" id="today" data-t="today"></button>
+      </div>
+    </div>
+    <div class="weekdays" id="weekdays"></div>
   </header>
-  <div class="weekdays" id="weekdays"></div>
   <main id="grid" class="grid"></main>
-  <footer id="demo" class="demo" hidden>
+  <footer id="demo" class="demo glass" hidden>
     <span data-t="demoLabel"></span>
-    <button id="wake" class="pill" data-t="demoWake"></button>
-    <button id="phoneEdit" class="pill quiet" data-t="demoEdit"></button>
-    <button id="reset" class="pill quiet" data-t="demoReset"></button>
+    <button id="wake" class="pill ink" data-t="demoWake"></button>
+    <button id="phoneEdit" class="pill" data-t="demoEdit"></button>
+    <button id="reset" class="pill" data-t="demoReset"></button>
   </footer>
 </div>
 
-<dialog id="editor">
+<div id="menu" class="popover glass" role="menu" hidden>
+  <div class="menu-info" id="menuInfo"></div>
+  <div id="apple-sign-out-button" class="menu-signout"></div>
+  <button class="menu-item" id="signout" role="menuitem" hidden data-t="signout"></button>
+</div>
+
+<div id="picker" class="popover glass picker" role="dialog" hidden>
+  <div class="picker-head">
+    <button class="round small" id="pickPrev" aria-label="이전 해">‹</button>
+    <b id="pickYear"></b>
+    <button class="round small" id="pickNext" aria-label="다음 해">›</button>
+  </div>
+  <div class="picker-months" id="pickMonths"></div>
+</div>
+
+<dialog id="editor" class="sheet">
   <form method="dialog" id="editorForm">
-    <h2 id="editorTitle"></h2>
-    <label><span data-t="fTitle"></span><input name="title" autocomplete="off"></label>
-    <label class="row"><input type="checkbox" name="isAllDay"><span data-t="fAllDay"></span></label>
-    <div class="two">
-      <label><span data-t="fStart"></span><input name="start" type="datetime-local"></label>
-      <label><span data-t="fEnd"></span><input name="end" type="datetime-local"></label>
+    <div class="sheet-head">
+      <button value="cancel" formnovalidate class="link" data-t="cancel"></button>
+      <h2 id="editorTitle"></h2>
+      <button value="save" id="save" class="link strong" data-t="save"></button>
     </div>
-    <label><span data-t="fCalendar"></span><select name="calendarID"></select></label>
-    <label><span data-t="fLocation"></span><input name="location" autocomplete="off"></label>
-    <label><span data-t="fNotes"></span><textarea name="notes" rows="3"></textarea></label>
-    <p id="editorNote" class="fine"></p>
-    <div class="actions">
-      <button type="button" id="delete" class="danger" data-t="delete"></button>
-      <div class="spacer"></div>
-      <button value="cancel" formnovalidate class="pill quiet" data-t="cancel"></button>
-      <button value="save" id="save" class="primary" data-t="save"></button>
+    <div class="group">
+      <input name="title" autocomplete="off" class="field big" data-ph="fTitle">
+      <input name="location" autocomplete="off" class="field" data-ph="fLocation">
+    </div>
+    <div class="group">
+      <label class="row"><span data-t="fAllDay"></span><input type="checkbox" name="isAllDay" class="switch"></label>
+      <label class="row"><span data-t="fStart"></span><input name="start" type="datetime-local"></label>
+      <label class="row"><span data-t="fEnd"></span><input name="end" type="datetime-local"></label>
+    </div>
+    <div class="group">
+      <label class="row"><span data-t="fCalendar"></span><span class="pick"><i class="dot" id="calDot"></i><select name="calendarID"></select></span></label>
+    </div>
+    <div class="group">
+      <textarea name="notes" rows="3" class="field" data-ph="fNotes"></textarea>
+    </div>
+    <p id="editorNote" class="fine note"></p>
+    <div class="group" id="deleteGroup">
+      <button type="button" id="delete" class="row danger" data-t="delete"></button>
     </div>
   </form>
 </dialog>

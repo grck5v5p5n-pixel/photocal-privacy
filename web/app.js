@@ -1,6 +1,10 @@
 import { CONFIG } from "./config.js";
 import { CloudKitBridge, MockBridge } from "./bridge.js";
 
+// Photo Calendar's Calendar mode on the web: the months one under another, each day's events as a line
+// in the calendar's colour with the event's hours solid and its start time on the line, and the open day
+// under its week as an hour timeline (PhotoCalendar/Views/Calendar: DayCell, EventViews, DayTimelineView).
+
 // MARK: Words
 
 const KO = {
@@ -11,37 +15,41 @@ const KO = {
   today: "오늘", signout: "로그아웃",
   demoLabel: "체험 모드 · iPhone 흉내",
   demoWake: "iPhone 깨우기", demoEdit: "iPhone에서 일정 고치기", demoReset: "처음으로",
-  fTitle: "제목", fAllDay: "하루 종일", fStart: "시작", fEnd: "종료", fCalendar: "캘린더", fLocation: "장소", fNotes: "메모",
-  delete: "일정 삭제", cancel: "취소", save: "저장",
-  newEvent: "새로운 일정", editEvent: "일정 편집", viewEvent: "일정 보기", untitled: "새로운 일정",
+  fTitle: "제목", fAllDay: "하루 종일", fStart: "시작", fEnd: "종료", fCalendar: "캘린더", fLocation: "위치", fNotes: "메모",
+  delete: "일정 삭제", cancel: "취소", save: "추가", done: "완료",
+  newEvent: "새로운 일정", editEvent: "일정 편집", viewEvent: "일정", untitled: "새로운 일정",
   allDay: "하루 종일", waiting: "iPhone 대기 중", readOnly: "읽기 전용",
   readOnlyNote: "이 캘린더는 iPhone에서만 바뀌어요 (구독·공휴일·생일).",
   repeatingNote: "반복 일정이에요. 이 일정만 바뀌어요.",
   waitNote: "iPhone이 다음에 포토 캘린더를 깨울 때 캘린더에 반영돼요.",
   sendFailed: (title) => `"${title}"을(를) 보내지 못했어요. 잠시 후 다시 해 주세요.`,
-  noEvents: "일정 없음", addHere: "+ 일정 추가",
+  addEvent: "일정 추가", timelineHint: "시간을 누르면 그 시간에 일정을 만들어요.",
   updated: (t) => `iPhone에서 ${t} 업데이트`, pending: (n) => `<b>${n}개 대기 중</b>`,
   never: "아직 iPhone에서 받은 일정이 없어요",
+  menuWho: (name) => `<b>${name}</b>`,
   applied: (t) => `‘${t}’ 반영됨`,
   conflict: (t) => `‘${t}’은(는) 그사이 iPhone에서 바뀌어 반영하지 않았어요. 지금 내용을 보고 다시 고쳐 주세요.`,
   failed: (t, why) => `‘${t}’ 반영 못 함: ${why}`,
   reasons: { missing: "일정이 없어졌어요", "read only": "바꿀 수 없는 캘린더예요", incomplete: "시간이 비어 있어요" },
   phoneEdited: (t) => `iPhone에서 ‘${t}’ 제목을 바꿨어요 (아직 웹엔 안 보임). 웹에서 같은 일정을 고친 뒤 iPhone을 깨우면 충돌이 나요.`,
-  more: (n) => `+${n}개`,
   ago: (m) => (m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`),
+  year: (y) => `${y}년`, month: (m) => `${m + 1}월`,
 };
 const t = KO;
 const locale = "ko-KR";
-const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
+const weekdayNames = ["일", "월", "화", "수", "목", "금", "토"];
 
 // MARK: State
 
 const bridge = CONFIG.apiToken ? new CloudKitBridge(CONFIG) : new MockBridge();
-let data = { calendars: [], events: [], requests: [], results: [], publishedAt: null };
-let month = startOfMonth(new Date());
+let data = { calendars: [], events: [], requests: [], results: [], publishedAt: null, layout: {} };
 let openDay = null;
 let editing = null; // { event?, day }
+let shownMonth = startOfMonth(new Date());
+let firstRender = true;
+const timelineScroll = new Map(); // where each open day's timeline was scrolled to
 const seenResults = new Set(JSON.parse(localStorage.getItem("photocal-web-seen") ?? "[]"));
+const narrow = matchMedia("(max-width: 760px)");
 
 const $ = (id) => document.getElementById(id);
 
@@ -50,15 +58,34 @@ const $ = (id) => document.getElementById(id);
 function startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes()); }
-function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+function addMonths(d, n) { return new Date(d.getFullYear(), d.getMonth() + n, 1); }
+function sameDay(a, b) { return !!a && !!b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
 function key(d) { return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
-function localInput(d) {
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+const p2 = (n) => String(n).padStart(2, "0");
+function localInput(d) { return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; }
+function dateInput(d) { return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; }
+function parseInput(v) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { const [y, m, d] = v.split("-").map(Number); return new Date(y, m - 1, d); }
+  return new Date(v);
 }
 const timeFormat = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
-const dayFormat = new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" });
-const monthFormat = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" });
+const hourFormat = new Intl.DateTimeFormat(locale, { hour: "numeric" });
+const dayTitle = (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 (${weekdayNames[d.getDay()]})`;
+
+/** The week's first day, as the iPhone has it (1 Sunday … 7 Saturday), as a JavaScript weekday. */
+function firstWeekday() {
+  const fw = data.layout?.firstWeekday;
+  return fw >= 1 && fw <= 7 ? fw - 1 : 0;
+}
+function weekStartOf(d) { return addDays(startOfDay(d), -((d.getDay() - firstWeekday() + 7) % 7)); }
+
+/** The months the iPhone's copy covers (a month back to a year ahead). */
+function monthRange() {
+  const now = startOfMonth(new Date());
+  const from = data.layout?.from ? startOfMonth(data.layout.from) : addMonths(now, -1);
+  const to = data.layout?.to ? startOfMonth(data.layout.to) : addMonths(now, 12);
+  return { from: from < now ? from : addMonths(now, -1), to: to > now ? to : addMonths(now, 12) };
+}
 
 // MARK: Events as the web shows them: the iPhone's copy, with the waiting changes laid over it
 
@@ -76,129 +103,379 @@ function shownEvents() {
       e.waiting = r.id;
     }
   }
-  return [...byID.values()];
+  return [...byID.values()].filter((e) => e.start && e.end);
 }
 
+/** Each day's events. All-day events end at midnight after their last day; timed ones ending at midnight stay on their day. */
 function eventsByDay(events) {
   const days = new Map();
   for (const e of events) {
-    // All-day events end at midnight after their last day; timed events ending at midnight stay on their day.
     let d = startOfDay(e.start);
-    const last = new Date(e.end.getTime() - 1);
-    while (d <= last || sameDay(d, e.start)) {
+    const last = new Date(Math.max(e.end.getTime() - 1, e.start.getTime()));
+    while (d <= last) {
       (days.get(key(d)) ?? days.set(key(d), []).get(key(d))).push(e);
       d = addDays(d, 1);
-      if (d > last) break;
     }
   }
-  for (const list of days.values()) list.sort((a, b) => (b.isAllDay - a.isAllDay) || (a.start - b.start));
+  for (const list of days.values()) list.sort(order);
   return days;
 }
+const order = (a, b) => (b.isAllDay - a.isAllDay) || (a.start - b.start) || (b.end - a.end);
+const lastDay = (e) => startOfDay(new Date(Math.max(e.end.getTime() - 1, e.start.getTime())));
 
 const calendar = (id) => data.calendars.find((c) => c.id === id) ?? { colorHex: "#8E8E93", title: "", isWritable: false };
+const color = (e) => calendar(e.calendarID).colorHex || "#8E8E93";
 
-// MARK: Drawing
+/** Where an event's bar sits in a day, as fractions of its width, on the app's hour scale (EventBarScale). */
+function span(e, day) {
+  let a = data.layout?.barStart ?? 6, b = data.layout?.barEnd ?? 24;
+  a = Math.min(Math.max(a, 0), 20); b = Math.min(Math.max(b, a + 4), 24);
+  const dayStart = startOfDay(day), next = addDays(dayStart, 1);
+  if (e.isAllDay) return { lo: 0, hi: 1, outside: false };
+  const hours = (d) => d.getHours() + d.getMinutes() / 60;
+  const s = e.start > dayStart ? hours(e.start) : null;
+  const en = e.end < next ? hours(e.end) : null;
+  const f = (h) => Math.min(Math.max((h - a) / (b - a), 0), 1);
+  if (s != null && s >= b) return { lo: 1, hi: 1, outside: true };
+  if (en != null && en <= a) return { lo: 0, hi: 0, outside: true };
+  return { lo: s == null ? 0 : f(s), hi: en == null ? 1 : f(en), outside: false };
+}
+/** "19" or "9:30": a timed event's start, on the day it starts. */
+function startLabel(e, day) {
+  if (e.isAllDay || !sameDay(e.start, day)) return null;
+  const h = e.start.getHours(), m = e.start.getMinutes();
+  return m ? `${h}:${p2(m)}` : `${h}`;
+}
+
+// MARK: Drawing the months
 
 function render() {
-  $("title").textContent = monthFormat.format(month);
-  $("weekdays").innerHTML = weekdays.map((w) => `<div>${w}</div>`).join("");
+  const fw = firstWeekday();
+  $("weekdays").innerHTML = Array.from({ length: 7 }, (_, i) => `<div>${weekdayNames[(fw + i) % 7]}</div>`).join("");
   const days = eventsByDay(shownEvents());
-  const first = addDays(month, -month.getDay());
-  const today = new Date();
+  const { from, to } = monthRange();
   const grid = $("grid");
+  const scrollY = window.scrollY;
   grid.innerHTML = "";
-  for (let w = 0; w < 6; w++) {
-    const weekStart = addDays(first, w * 7);
-    if (w > 0 && weekStart.getMonth() !== month.getMonth()) break;
+  grid.classList.toggle("dimmed", !!openDay);
+  for (let m = from; m <= to; m = addMonths(m, 1)) grid.appendChild(monthBlock(m, days));
+  if (firstRender) {
+    firstRender = false;
+    scrollToMonth(startOfMonth(new Date()), false);
+  } else {
+    window.scrollTo({ top: scrollY, behavior: "instant" });
+  }
+  updateHeader();
+  renderStatus();
+}
+
+function monthBlock(month, days) {
+  const block = document.createElement("section");
+  block.className = "month-block";
+  block.dataset.month = `${month.getFullYear()}-${month.getMonth()}`;
+  const first = weekStartOf(month);
+  const col = Math.round((month - first) / 86400000);
+  const label = document.createElement("div");
+  label.className = "month-label";
+  label.innerHTML = `<span style="grid-column:${col + 1}">${t.month(month.getMonth())}${month.getMonth() === 0 ? `<small>${t.year(month.getFullYear())}</small>` : ""}</span>`;
+  block.appendChild(label);
+  const today = new Date();
+  for (let weekStart = first; weekStart.getMonth() === month.getMonth() || weekStart < month; weekStart = addDays(weekStart, 7)) {
+    const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+    const inMonth = dates.map((d) => d.getMonth() === month.getMonth());
+    const rows = weekRows(dates, inMonth, days);
     const week = document.createElement("div");
     week.className = "week";
     let openHere = null;
-    for (let i = 0; i < 7; i++) {
-      const day = addDays(weekStart, i);
+    dates.forEach((day, i) => {
+      if (!inMonth[i]) { week.insertAdjacentHTML("beforeend", `<div class="day blank" aria-hidden="true"></div>`); return; }
       const list = days.get(key(day)) ?? [];
-      const cell = document.createElement("button");
+      const cell = document.createElement("div");
       cell.className = "day";
-      if (day.getMonth() !== month.getMonth()) cell.classList.add("other");
-      if (i === 0) cell.classList.add("sun");
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "button");
       if (sameDay(day, today)) cell.classList.add("today");
-      if (openDay && sameDay(day, openDay)) { cell.classList.add("open"); openHere = day; }
-      cell.setAttribute("aria-label", `${dayFormat.format(day)}, ${list.length}`);
-      const shown = 3;
-      cell.innerHTML = `<span class="num">${day.getDate()}</span>` + list.slice(0, shown).map((e) =>
-        `<span class="chip${e.isAllDay ? " allday" : ""}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}" style="--c:${calendar(e.calendarID).colorHex}">${escape(e.title)}</span>`).join("")
-        + (list.length > shown ? `<span class="more">${t.more(list.length - shown)}</span>` : "");
-      cell.onclick = () => { openDay = openDay && sameDay(openDay, day) ? null : day; render(); };
+      if (sameDay(day, openDay)) { cell.classList.add("open"); openHere = day; }
+      cell.setAttribute("aria-label", `${sameDay(day, today) ? `${t.today}, ` : ""}${dayTitle(day)}${list.length ? `, ${list.map((e) => e.title).join(", ")}` : ""}`);
+      cell.innerHTML = `<div class="date">${day.getDate()}</div>` + dayEvents(day, i, rows[i], list.length, inMonth);
+      cell.onclick = () => toggleDay(day);
       cell.ondblclick = () => openEditor(null, day);
+      cell.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleDay(day); } };
       week.appendChild(cell);
-    }
-    grid.appendChild(week);
-    if (openHere) grid.appendChild(panel(openHere, days.get(key(openHere)) ?? []));
+    });
+    block.appendChild(week);
+    if (openHere) block.appendChild(panel(openHere, days.get(key(openHere)) ?? []));
   }
-  const waiting = data.requests.length;
-  $("status").innerHTML = (data.publishedAt ? t.updated(t.ago(Math.floor((Date.now() - data.publishedAt) / 60000))) : t.never)
-    + (waiting ? ` · ${t.pending(waiting)}` : "");
+  return block;
 }
+
+/** A week's events in rows, each event in the same row on every day it covers (as in the app). */
+function weekRows(dates, inMonth, days) {
+  const seen = new Map();
+  dates.forEach((d, i) => { if (inMonth[i]) for (const e of days.get(key(d)) ?? []) if (!seen.has(e.id)) seen.set(e.id, { e, cols: [] }); });
+  dates.forEach((d, i) => { if (inMonth[i]) for (const e of days.get(key(d)) ?? []) seen.get(e.id).cols.push(i); });
+  const items = [...seen.values()].sort((a, b) => (b.cols.length > 1) - (a.cols.length > 1) || order(a.e, b.e));
+  const rows = dates.map(() => []);
+  for (const { e, cols } of items) {
+    let r = 0;
+    while (cols.some((c) => rows[c][r])) r++;
+    for (const c of cols) rows[c][r] = e;
+  }
+  return rows;
+}
+
+const MAX_ROWS = 3;
+
+function dayEvents(day, col, row, total, inMonth) {
+  const shown = row.slice(0, MAX_ROWS);
+  const hidden = total - shown.filter(Boolean).length;
+  let html = `<div class="events">`;
+  for (let r = 0; r < shown.length; r++) {
+    const e = shown[r];
+    html += e ? chip(e, day, col, inMonth) : `<div class="ev spacer"></div>`;
+  }
+  if (hidden > 0) html += `<div class="more">+${hidden}</div>`;
+  return html + `</div>`;
+}
+
+/** One event in a day: its line, the hours it takes solid, its start time on the line, its title under it. */
+function chip(e, day, col, inMonth) {
+  const jl = !sameDay(startOfDay(e.start), day) && col > 0 && inMonth[col - 1];
+  const jr = !sameDay(lastDay(e), day) && col < 6 && inMonth[col + 1];
+  const s = span(e, day);
+  const label = startLabel(e, day);
+  const pct = (x) => `${(x * 100).toFixed(2)}%`;
+  let line;
+  const solidCls = `solid${s.outside ? " outside" : ""}${jl && s.lo === 0 ? " l" : ""}${jr && s.hi === 1 ? " r" : ""}`;
+  if (label) {
+    const half = label.length * 2.9 + (label.includes(":") ? -0.6 : 0.4);
+    const at = `clamp(${half}px, ${pct(s.lo)}, calc(100% - ${half}px))`;
+    const gap = half + 1.5;
+    line = (s.lo > 0.05 ? `<span class="faint l" style="left:0;width:max(0px, calc(${at} - ${gap}px))"></span>` : "")
+      + (s.lo < 0.95 ? `<span class="faint r" style="left:calc(${at} + ${gap}px);right:0"></span>` : "")
+      + `<span class="${solidCls}" style="left:max(${pct(s.lo)}, calc(${at} + ${gap}px));right:${pct(1 - s.hi)};min-width:0"></span>`
+      + `<b style="left:${at}">${label}</b>`;
+  } else {
+    line = `<span class="faint l r" style="left:0;right:0"></span>`
+      + `<span class="${solidCls}" style="left:${pct(Math.min(s.lo, 0.97))};right:${pct(1 - Math.max(s.hi, s.lo))}"></span>`;
+  }
+  const cls = `ev${jl ? " jl" : ""}${jr ? " jr" : ""}${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`;
+  return `<div class="${cls}" style="--c:${color(e)}"><div class="track">${line}</div><div class="tt">${escape(e.title)}</div></div>`;
+}
+
+function toggleDay(day) {
+  openDay = sameDay(openDay, day) ? null : day;
+  render();
+  if (openDay) document.querySelector(".panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// MARK: The open day: all-day events, then the day as an hour timeline
+
+const HOUR = 64;
+const LANE = 74;
 
 function panel(day, list) {
   const p = document.createElement("section");
-  p.className = "panel";
-  p.innerHTML = `<div class="panel-head"><h2>${dayFormat.format(day)}</h2><div class="spacer"></div><button class="pill" id="addHere">${t.addHere}</button></div>`;
-  if (!list.length) p.insertAdjacentHTML("beforeend", `<div class="empty">${t.noEvents}</div>`);
-  for (const e of list) {
-    const c = calendar(e.calendarID);
-    const row = document.createElement("button");
-    row.className = "event";
-    row.style.setProperty("--c", c.colorHex);
-    const when = e.isAllDay ? t.allDay : `${timeFormat.format(e.start)}<br>${timeFormat.format(e.end)}`;
-    const sub = [c.title, e.location].filter(Boolean).map(escape).join(" · ");
-    row.innerHTML = `<span class="bar"></span><span class="time">${when}</span><span class="what"><div class="t${e.deleted ? " gone" : ""}">${escape(e.title)}`
-      + (e.waiting ? `<span class="badge wait">${t.waiting}</span>` : "")
-      + (e.isReadOnly || !c.isWritable ? `<span class="badge ro">${t.readOnly}</span>` : "")
-      + `</div><div class="s">${sub}</div></span>`;
-    if (e.deleted) row.querySelector(".t").style.textDecoration = "line-through";
-    row.onclick = () => openEditor(e, day);
+  p.className = "panel glass";
+  p.innerHTML = `<div class="panel-head"><h2>${dayTitle(day)}</h2><div class="spacer"></div>`
+    + `<button class="pill glass" data-add>＋ ${t.addEvent}</button></div>`;
+  p.querySelector("[data-add]").onclick = () => openEditor(null, day);
+
+  const dayStart = startOfDay(day), next = addDays(dayStart, 1);
+  const allDay = list.filter((e) => e.isAllDay);
+  const timed = list.filter((e) => !e.isAllDay);
+  if (allDay.length) {
+    const row = document.createElement("div");
+    row.className = "allday";
+    for (const e of allDay) {
+      const b = document.createElement("button");
+      b.className = e.deleted ? "gone" : "";
+      b.style.setProperty("--c", color(e));
+      b.innerHTML = `<i></i><span>${escape(e.title)}${badges(e)}</span><small>${escape(calendar(e.calendarID).title)}</small>`;
+      if (e.deleted) b.querySelector("span").style.textDecoration = "line-through";
+      b.onclick = () => openEditor(e, day);
+      row.appendChild(b);
+    }
     p.appendChild(row);
   }
-  p.querySelector("#addHere").onclick = () => openEditor(null, day);
+
+  // Lanes: an event goes in the first lane where it, and its words, fit after the one before.
+  const x = (d) => (Math.min(Math.max(d, dayStart), next) - dayStart) / 3600000 * HOUR;
+  const lanes = [];
+  const placed = timed.map((e) => {
+    const x0 = x(e.start), x1 = Math.max(x(e.end), x0 + 6);
+    const reach = x0 + Math.max(x1 - x0, 150);
+    let lane = lanes.findIndex((end) => end <= x0 - 4);
+    if (lane < 0) { lane = lanes.length; lanes.push(0); }
+    lanes[lane] = reach;
+    return { e, x0, x1, lane };
+  });
+  const height = 22 + Math.max(lanes.length, 1) * LANE;
+  const scroller = document.createElement("div");
+  scroller.className = "timeline";
+  const tl = document.createElement("div");
+  tl.className = "tl";
+  tl.style.width = `${24 * HOUR + 12}px`;
+  tl.style.setProperty("--h", `${height}px`);
+  let html = "";
+  for (let h = 0; h < 24; h++) html += `<div class="hour" style="left:${h * HOUR}px"><span>${hourFormat.format(new Date(2000, 0, 1, h))}</span></div>`;
+  if (sameDay(day, new Date())) html += `<div class="now" style="left:${x(new Date())}px"></div>`;
+  tl.innerHTML = html;
+  for (const { e, x0, x1, lane } of placed) {
+    const b = document.createElement("button");
+    b.className = `tev${e.waiting ? " wait" : ""}${e.deleted ? " gone" : ""}`;
+    b.style.cssText = `left:${x0 - 3}px;top:${20 + lane * LANE}px;width:${Math.max(x1 - x0, 150) + 6}px;--c:${color(e)}`;
+    const until = e.end > next ? "" : ` – ${timeFormat.format(e.end)}`;
+    const from = e.start < dayStart ? "" : timeFormat.format(e.start);
+    b.innerHTML = `<i style="width:${x1 - x0}px"></i><small>${from}${until}</small><span>${escape(e.title)}${badges(e)}</span>`
+      + (e.location ? `<em>${escape(e.location)}</em>` : "");
+    b.onclick = (ev) => { ev.stopPropagation(); openEditor(e, day); };
+    tl.appendChild(b);
+  }
+  tl.onclick = (ev) => {
+    const minutes = Math.max(0, Math.min(23 * 60 + 30, Math.floor(ev.offsetX / HOUR * 2) * 30));
+    openEditor(null, day, new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60));
+  };
+  scroller.appendChild(tl);
+  p.appendChild(scroller);
+  if (!list.length) p.insertAdjacentHTML("beforeend", `<div class="hint">${t.timelineHint}</div>`);
+
+  // Opens at the day's first event, or at the hour now on today, or in the morning.
+  const k = key(day);
+  const first = placed.length ? Math.min(...placed.map((q) => q.x0)) - HOUR / 2
+    : sameDay(day, new Date()) ? x(new Date()) - 2 * HOUR : 8 * HOUR;
+  requestAnimationFrame(() => { scroller.scrollLeft = timelineScroll.get(k) ?? first; });
+  scroller.onscroll = () => timelineScroll.set(k, scroller.scrollLeft);
   return p;
+}
+
+function badges(e) {
+  return (e.waiting ? `<span class="badge wait">${t.waiting}</span>` : "")
+    + (e.isReadOnly || !calendar(e.calendarID).isWritable ? `<span class="badge ro">${t.readOnly}</span>` : "");
 }
 
 function escape(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 
+// MARK: Header: the month in view
+
+function blocks() { return [...document.querySelectorAll(".month-block")]; }
+
+function updateHeader() {
+  const top = document.querySelector(".top").getBoundingClientRect().bottom + 40;
+  let current = blocks()[0];
+  for (const b of blocks()) if (b.getBoundingClientRect().top <= top) current = b;
+  if (!current) return;
+  const [y, m] = current.dataset.month.split("-").map(Number);
+  shownMonth = new Date(y, m, 1);
+  $("yearText").textContent = t.year(y);
+  $("monthText").textContent = t.month(m);
+  const start = shownMonth, end = addMonths(shownMonth, 1);
+  const n = new Set(shownEvents().filter((e) => !e.deleted && e.start < end && e.end > start).map((e) => e.id)).size;
+  $("count").textContent = n;
+  $("count").setAttribute("aria-label", `일정 ${n}개`);
+}
+
+function scrollToMonth(month, smooth = true) {
+  const b = document.querySelector(`[data-month="${month.getFullYear()}-${month.getMonth()}"]`);
+  if (!b) return;
+  const top = b.getBoundingClientRect().top + window.scrollY - document.querySelector(".top").offsetHeight + 4;
+  window.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+}
+
+function renderStatus() {
+  const waiting = data.requests.length;
+  const text = (data.publishedAt ? t.updated(t.ago(Math.floor((Date.now() - data.publishedAt) / 60000))) : t.never)
+    + (waiting ? ` · ${t.pending(waiting)}` : "");
+  $("status").innerHTML = text;
+  $("menuInfo").innerHTML = text;
+}
+
+// MARK: Popovers: the menu and the month picker
+
+function showPopover(el, anchor, align = "center") {
+  closePopovers();
+  el.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = el.offsetWidth;
+  let left = align === "right" ? r.right - w : r.left + r.width / 2 - w / 2;
+  left = Math.min(Math.max(8, left), innerWidth - w - 8);
+  el.style.left = `${left}px`;
+  el.style.top = `${r.bottom + 8}px`;
+}
+function closePopovers() { $("menu").hidden = true; $("picker").hidden = true; }
+
+let pickYear = new Date().getFullYear();
+function openPicker(anchor) {
+  pickYear = shownMonth.getFullYear();
+  drawPicker();
+  showPopover($("picker"), anchor);
+}
+function drawPicker() {
+  const { from, to } = monthRange();
+  $("pickYear").textContent = t.year(pickYear);
+  $("pickPrev").disabled = pickYear <= from.getFullYear();
+  $("pickNext").disabled = pickYear >= to.getFullYear();
+  $("pickMonths").innerHTML = "";
+  for (let m = 0; m < 12; m++) {
+    const month = new Date(pickYear, m, 1);
+    const b = document.createElement("button");
+    b.textContent = t.month(m);
+    b.disabled = month < from || month > to;
+    if (month.getTime() === shownMonth.getTime()) b.className = "on";
+    b.onclick = () => { closePopovers(); scrollToMonth(month); };
+    $("pickMonths").appendChild(b);
+  }
+}
+
 // MARK: Editing
 
-function openEditor(event, day) {
+function openEditor(event, day, at) {
   if (event?.waiting && event.id.startsWith("pending-")) return; // a new event not on the iPhone yet
+  closePopovers();
   editing = { event, day };
   const f = $("editorForm");
   const writable = data.calendars.filter((c) => c.isWritable);
-  const readOnly = event && (event.isReadOnly || !calendar(event.calendarID).isWritable);
+  const readOnly = !!event && (event.isReadOnly || !calendar(event.calendarID).isWritable);
   f.calendarID.innerHTML = (readOnly ? [calendar(event.calendarID)] : writable)
-    .map((c) => `<option value="${escape(c.id)}">${escape(c.title)} · ${escape(c.sourceTitle)}</option>`).join("");
-  const start = event?.start ?? new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.min(new Date().getHours() + 1, 23));
+    .map((c) => `<option value="${escape(c.id)}">${escape(c.title)}${c.sourceTitle ? ` · ${escape(c.sourceTitle)}` : ""}</option>`).join("");
+  const now = new Date();
+  const start = event?.start ?? at ?? new Date(day.getFullYear(), day.getMonth(), day.getDate(),
+    sameDay(day, now) ? Math.min(now.getHours() + 1, 23) : 9);
   const end = event?.end ?? new Date(start.getTime() + 3600000);
   f.title.value = event?.title ?? "";
   f.isAllDay.checked = event?.isAllDay ?? false;
-  f.start.value = localInput(start);
-  f.end.value = localInput(event?.isAllDay ? new Date(end.getTime() - 60000) : end);
+  setAllDay(f.isAllDay.checked, start, event?.isAllDay ? addDays(end, -1) : end);
   f.calendarID.value = event?.calendarID ?? (writable.find((c) => c.isDefault) ?? writable[0])?.id ?? "";
+  updateDot();
   f.location.value = event?.location ?? "";
   f.notes.value = event?.notes ?? "";
-  for (const el of f.elements) if (el.name) el.disabled = !!readOnly || !!event?.deleted;
-  $("save").hidden = !!readOnly || !!event?.deleted;
-  $("delete").hidden = !event || !!readOnly || !!event?.deleted;
-  $("editorTitle").textContent = !event ? t.newEvent : readOnly || event.deleted ? t.viewEvent : t.editEvent;
+  const locked = readOnly || !!event?.deleted;
+  for (const el of f.elements) if (el.name) el.disabled = locked;
+  $("save").hidden = locked;
+  $("save").textContent = event ? t.done : t.save;
+  $("deleteGroup").hidden = !event || locked;
+  $("editorTitle").textContent = !event ? t.newEvent : locked ? t.viewEvent : t.editEvent;
   $("editorNote").textContent = readOnly ? t.readOnlyNote : [event?.isRepeating ? t.repeatingNote : "", t.waitNote].filter(Boolean).join(" ");
   $("editor").showModal();
-  if (!readOnly) f.title.focus();
+  if (!locked && !event) f.title.focus();
 }
+
+function setAllDay(allDay, start, end) {
+  const f = $("editorForm");
+  for (const [input, d] of [[f.start, start], [f.end, end]]) {
+    input.type = allDay ? "date" : "datetime-local";
+    input.value = allDay ? dateInput(d) : localInput(d);
+  }
+}
+
+function updateDot() { $("calDot").style.setProperty("--c", calendar($("editorForm").calendarID.value).colorHex); }
 
 function formValues() {
   const f = $("editorForm");
   const allDay = f.isAllDay.checked;
-  let start = new Date(f.start.value), end = new Date(f.end.value);
+  let start = parseInput(f.start.value), end = parseInput(f.end.value);
   if (allDay) { start = startOfDay(start); end = addDays(startOfDay(end), 1); }
-  if (end < start) end = new Date(start.getTime() + (allDay ? 86400000 : 3600000));
+  if (!(end > start)) end = new Date(start.getTime() + (allDay ? 86400000 : 3600000));
   return { title: f.title.value.trim(), isAllDay: allDay, start, end, calendarID: f.calendarID.value, location: f.location.value.trim(), notes: f.notes.value.trim() };
 }
 
@@ -240,6 +517,21 @@ $("delete").onclick = async () => {
   if (e) await submit({ kind: "delete", eventID: e.id, seenModified: e.modified }, e.title);
 };
 
+$("editorForm").isAllDay.onchange = () => {
+  const f = $("editorForm");
+  const allDay = f.isAllDay.checked;
+  let start = parseInput(f.start.value), end = parseInput(f.end.value);
+  if (!allDay) { start.setHours(9); end = new Date(start.getTime() + 3600000); }
+  setAllDay(allDay, start, end);
+};
+$("editorForm").calendarID.onchange = updateDot;
+$("editorForm").start.onchange = () => {
+  // The end moves with the start, keeping the length, as on iPhone.
+  const f = $("editorForm");
+  const start = parseInput(f.start.value), end = parseInput(f.end.value);
+  if (!(end > start)) setAllDay(f.isAllDay.checked, start, f.isAllDay.checked ? start : new Date(start.getTime() + 3600000));
+};
+
 // MARK: Results the iPhone sent back
 
 function announce() {
@@ -249,15 +541,15 @@ function announce() {
     const title = requestTitles[r.requestID] ?? data.events.find((e) => e.id === r.eventID)?.title ?? "";
     const why = t.reasons[r.reason] ?? r.reason;
     toast(r.status === "applied" ? t.applied(title) : r.status === "conflict" ? t.conflict(title) : t.failed(title, why),
-      r.status === "applied" ? "#34C77B" : r.status === "conflict" ? "#F7C948" : "#FF453A");
+      r.status === "applied" ? "#34C759" : r.status === "conflict" ? "#F7C948" : "#FF453A");
   }
   localStorage.setItem("photocal-web-seen", JSON.stringify([...seenResults].slice(-200)));
 }
 
-function toast(text, color) {
+function toast(text, c) {
   const el = document.createElement("div");
-  el.className = "toast";
-  el.style.setProperty("--c", color);
+  el.className = "toast glass";
+  el.style.setProperty("--c", c);
   el.textContent = text;
   $("toasts").appendChild(el);
   setTimeout(() => el.remove(), 7000);
@@ -267,6 +559,7 @@ function toast(text, color) {
 
 async function refresh() {
   data = await bridge.load();
+  data.layout ??= {};
   announce();
   render();
 }
@@ -274,25 +567,50 @@ async function refresh() {
 function showApp(signedIn) {
   $("signin").hidden = signedIn;
   $("app").hidden = !signedIn;
+  if (!signedIn) closePopovers();
+}
+
+function waitForSignIn() {
+  bridge.signIn().then(async () => {
+    showApp(true);
+    await refresh();
+    bridge.signOut().then(() => { showApp(false); waitForSignIn(); });
+  });
 }
 
 async function start() {
   document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t[el.dataset.t]; });
-  $("prev").onclick = () => { month = new Date(month.getFullYear(), month.getMonth() - 1, 1); openDay = null; render(); };
-  $("next").onclick = () => { month = new Date(month.getFullYear(), month.getMonth() + 1, 1); openDay = null; render(); };
-  $("today").onclick = () => { month = startOfMonth(new Date()); openDay = startOfDay(new Date()); render(); };
+  document.querySelectorAll("[data-ph]").forEach((el) => { el.placeholder = t[el.dataset.ph]; });
+  $("today").onclick = () => {
+    openDay = startOfDay(new Date());
+    render();
+    document.querySelector(".day.today")?.closest(".week")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  $("monthBtn").onclick = (ev) => { ev.stopPropagation(); openPicker($("monthBtn")); };
+  $("yearBtn").onclick = (ev) => { ev.stopPropagation(); openPicker($("monthBtn")); };
+  $("pickPrev").onclick = () => { pickYear--; drawPicker(); };
+  $("pickNext").onclick = () => { pickYear++; drawPicker(); };
+  $("menuBtn").onclick = (ev) => { ev.stopPropagation(); $("menu").hidden ? showPopover($("menu"), $("menuBtn"), "right") : closePopovers(); };
+  for (const id of ["menu", "picker"]) $(id).onclick = (ev) => ev.stopPropagation();
+  document.addEventListener("click", closePopovers);
+  addEventListener("scroll", () => { closePopovers(); updateHeader(); }, { passive: true });
+  addEventListener("resize", () => { closePopovers(); updateHeader(); });
   document.addEventListener("keydown", (e) => {
     if ($("editor").open || e.target.closest?.("input,textarea,select")) return;
-    if (e.key === "ArrowLeft") $("prev").click();
-    if (e.key === "ArrowRight") $("next").click();
-    if (e.key === "Escape") { openDay = null; render(); }
+    if (e.key === "Escape") { closePopovers(); if (openDay) { openDay = null; render(); } }
+    if (openDay && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      toggleDay(addDays(openDay, e.key === "ArrowLeft" ? -1 : 1));
+    } else if (!openDay && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      scrollToMonth(addMonths(shownMonth, e.key === "ArrowLeft" ? -1 : 1));
+    }
   });
 
   if (bridge.kind === "mock") {
     $("mock-signin").hidden = false;
     $("signout").hidden = false;
     $("demo").hidden = false;
-    $("mock-signin").onclick = async () => { await bridge.signIn(); showApp(true); await refresh(); };
+    $("mock-signin").onclick = async () => { await bridge.signIn(); showApp(true); firstRender = true; await refresh(); };
     $("signout").onclick = async () => { await bridge.signOut(); showApp(false); };
     $("wake").onclick = async () => { bridge.phoneWakes(); await refresh(); };
     $("phoneEdit").onclick = async () => {
@@ -308,10 +626,15 @@ async function start() {
 
   const user = await bridge.user();
   showApp(!!user);
-  if (user) await refresh();
-  else if (bridge.kind === "cloudkit") bridge.signIn().then(async () => { showApp(true); await refresh(); });
+  if (user) {
+    await refresh();
+    if (bridge.kind === "cloudkit") bridge.signOut().then(() => { showApp(false); waitForSignIn(); });
+  } else if (bridge.kind === "cloudkit") {
+    waitForSignIn();
+  }
   // The iPhone may answer while the page is open.
   setInterval(() => { if (!$("app").hidden && !$("editor").open) refresh(); }, 60000);
+  setInterval(renderStatus, 30000);
 }
 
 start();

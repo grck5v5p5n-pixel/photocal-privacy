@@ -43,6 +43,7 @@ const KEY = "photocal-web-mock";
 function revive(state) {
   const dates = (o, keys) => keys.forEach((k) => { if (o[k] != null) o[k] = new Date(o[k]); });
   Object.values(state.phone.events).forEach((e) => dates(e, ["start", "end", "modified"]));
+  state.published?.events.forEach((e) => dates(e, ["start", "end", "modified"]));
   state.requests.forEach((r) => dates(r, ["start", "end", "seenModified", "createdAt"]));
   state.results.forEach((r) => dates(r, ["finishedAt"]));
   dates(state, ["publishedAt"]);
@@ -111,6 +112,7 @@ export class MockBridge {
       calendars: p.calendars.map((c) => ({ ...c })),
       events: p.events.map((e) => ({ ...e })),
       publishedAt: this.state.publishedAt,
+      layout: { firstWeekday: 1, barStart: 6, barEnd: 24 },
       requests: this.state.requests.map((r) => ({ ...r })),
       results: this.state.results.map((r) => ({ ...r })),
     };
@@ -226,6 +228,9 @@ export class CloudKitBridge {
         location: f(r, "location") ?? "", notes: f(r, "notes") ?? "", isRepeating: !!f(r, "isRepeating"),
         isReadOnly: !!f(r, "isReadOnly"), modified: date(r, "modified") })),
       publishedAt: states[0] ? date(states[0], "publishedAt") : null,
+      // How the app draws the month (older iPhones don't send these).
+      layout: states[0] ? { firstWeekday: f(states[0], "firstWeekday"), barStart: f(states[0], "barStart"),
+        barEnd: f(states[0], "barEnd"), from: date(states[0], "from"), to: date(states[0], "to") } : {},
       requests: requests.map((r) => {
         const out = { id: r.recordName, kind: f(r, "kind") };
         for (const k of ["eventID", "calendarID", "title", "location", "notes"]) if (f(r, k) != null) out[k] = f(r, k);
