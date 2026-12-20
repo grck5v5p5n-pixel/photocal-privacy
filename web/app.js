@@ -40,21 +40,73 @@ const KO = {
   calendars: "캘린더", lunar: "음력 날짜", sidebar: "캘린더 목록", otherSource: "기타",
   newOn: (d) => `새로운 일정 · ${d}`, dayCount: (n) => `${n}일`,
   theme: "화면 모양", themes: { system: "자동", light: "라이트", dark: "다크" },
-  dayPane: "하루 패널", close: "닫기", yesterday: "어제", tomorrow: "내일", lunarDay: (d) => `음력 ${d}`,
+  dayPane: "하루 패널", close: "닫기", yesterday: "어제", tomorrow: "내일", lunarDay: (l) => `음력 ${l.month}월 ${l.day}일`,
   upcoming: "다가오는 일정", noUpcoming: "앞으로 7일 동안 일정이 없어요.", ongoing: "진행 중",
   inTime: (m) => (m < 1 ? "곧" : m < 60 ? `${m}분 뒤` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""} 뒤`),
   unsaved: "고치던 일정이 있어요. 먼저 저장하거나 취소해 주세요.",
-  year: (y) => `${y}년`, month: (m) => `${m + 1}월`,
+  year: (y) => `${y}년`, month: (m) => `${m + 1}월`, shortMonth: (m) => `${m + 1}월`,
+  weekdays: ["일", "월", "화", "수", "목", "금", "토"],
+  day: (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 (${KO.weekdays[d.getDay()]})`,
+  longDay: (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 ${KO.weekdays[d.getDay()]}요일`,
+  nearDay: (d) => `${d.getDate()}일 (${KO.weekdays[d.getDay()]})`,
+  leap: "윤", count: (n) => `일정 ${n}개`, menu: "메뉴", prevYear: "이전 해", nextYear: "다음 해",
+  language: "언어", systemLanguage: "자동",
 };
-const t = KO;
-const locale = "ko-KR";
-const weekdayNames = ["일", "월", "화", "수", "목", "금", "토"];
+const enDay = (options) => { const f = new Intl.DateTimeFormat("en-US", options); return (d) => f.format(d); };
+const enMonth = (month) => (m) => enDay({ month })(new Date(2000, m, 1));
+const EN = {
+  appName: "Photo Calendar",
+  signinBody: "See and change your iPhone’s events on the web. Sign in with the Apple Account you use on your iPhone.",
+  signinButton: "Sign in with Apple (demo)",
+  signinFine: "Your events are only in your own iCloud. Nobody else can see them, not even the developer. Turn on Events on the Web first, in Photo Calendar › Settings on your iPhone.",
+  today: "Today", signout: "Sign Out",
+  demoLabel: "Demo · simulated iPhone",
+  demoWake: "Wake iPhone", demoEdit: "Change an event on iPhone", demoReset: "Start over",
+  fTitle: "Title", fAllDay: "All-day", fStart: "Starts", fEnd: "Ends", fCalendar: "Calendar", fLocation: "Location", fNotes: "Notes",
+  delete: "Delete Event", cancel: "Cancel", save: "Add", done: "Done",
+  newEvent: "New Event", editEvent: "Edit Event", viewEvent: "Event", untitled: "New Event",
+  allDay: "All-day", waiting: "Waiting for iPhone", readOnly: "Read-only",
+  readOnlyNote: "This calendar can only be changed on your iPhone (subscriptions, holidays, birthdays).",
+  repeatingNote: "This event repeats. Only this one changes.",
+  waitNote: "It reaches your calendar the next time your iPhone wakes Photo Calendar.",
+  sendFailed: (title) => `“${title}” couldn’t be sent. Try again in a moment.`,
+  loadFailed: "Couldn’t connect to iCloud. Check your internet connection and try again.", retry: "Try Again",
+  addEvent: "Add event", timelineHint: "Click or drag over the hours to add an event.",
+  updated: (t) => `Updated ${t}`, pending: (n) => `<b>${n} waiting</b>`,
+  never: "No events from your iPhone yet",
+  menuWho: (name) => `<b>${name}</b>`,
+  applied: (t) => `“${t}” is on your calendar`,
+  conflict: (t) => `“${t}” was changed on your iPhone in the meantime, so your change wasn’t made. Look at it as it is now and change it again.`,
+  failed: (t, why) => `“${t}” couldn’t be changed: ${why}`,
+  reasons: { missing: "the event is gone", "read only": "its calendar can’t be changed", incomplete: "it has no time" },
+  phoneEdited: (t) => `Renamed “${t}” on the iPhone (not on the web yet). Change the same event here, then wake the iPhone, to see a conflict.`,
+  ago: (m) => (m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} hr ago` : m < 2880 ? "1 day ago" : `${Math.floor(m / 1440)} days ago`),
+  calendars: "Calendars", lunar: "Lunar dates", sidebar: "Calendar list", otherSource: "Other",
+  newOn: (d) => `New Event · ${d}`, dayCount: (n) => (n === 1 ? "1 day" : `${n} days`),
+  theme: "Appearance", themes: { system: "Auto", light: "Light", dark: "Dark" },
+  dayPane: "Day panel", close: "Close", yesterday: "Yesterday", tomorrow: "Tomorrow", lunarDay: (l) => `Lunar ${l.month}/${l.day}`,
+  upcoming: "Upcoming", noUpcoming: "No events in the next 7 days.", ongoing: "Now",
+  inTime: (m) => (m < 1 ? "soon" : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}`),
+  unsaved: "You have an event with unsaved changes. Save or cancel it first.",
+  year: (y) => String(y), month: enMonth("long"), shortMonth: enMonth("short"),
+  weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  day: enDay({ weekday: "short", month: "short", day: "numeric" }),
+  longDay: enDay({ weekday: "long", month: "short", day: "numeric" }),
+  nearDay: (d) => `${EN.weekdays[d.getDay()]} ${d.getDate()}`,
+  leap: "leap ", count: (n) => (n === 1 ? "1 event" : `${n} events`), menu: "Menu", prevYear: "Previous year", nextYear: "Next year",
+  language: "Language", systemLanguage: "Auto",
+};
+// index.html puts the language on the page before it is drawn: the menu's choice, or else the browser's.
+const korean = document.documentElement.lang === "ko";
+const t = korean ? KO : EN;
+const locale = korean ? "ko-KR" : /^en\b/i.test(navigator.language) ? navigator.language : "en-US";
+const weekdayNames = t.weekdays;
 
 // MARK: State
 
 // `?demo` shows sample events with a simulated iPhone (also what Web/tests runs on).
 const demo = new URLSearchParams(location.search).has("demo");
-const bridge = CONFIG.apiToken && !demo ? new CloudKitBridge(CONFIG) : new MockBridge();
+const bridge = CONFIG.apiToken && !demo ? new CloudKitBridge(CONFIG) : new MockBridge(undefined, korean ? "ko" : "en");
 let data = { calendars: [], events: [], requests: [], results: [], publishedAt: null, layout: {} };
 let openDay = null;
 let editing = null; // { event?, day }
@@ -65,12 +117,14 @@ const seenResults = new Set(JSON.parse(localStorage.getItem("photocal-web-seen")
 const narrow = matchMedia("(max-width: 760px)");
 const wide = matchMedia("(min-width: 1200px)"); // room for the day at the side
 
-// How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates, the side list, the day.
-const prefs = { hidden: [], folded: [], lunar: true, side: true, day: true, theme: "system", ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
+// How this browser shows the calendar: calendars turned off, account groups folded up, lunar dates (null: as the
+// language has it, on in Korean), the side list, the day.
+const prefs = { hidden: [], folded: [], lunar: null, side: true, day: true, theme: "system", lang: "system", ...JSON.parse(localStorage.getItem("photocal-web-prefs") ?? "{}") };
 function setPrefs(change) {
   Object.assign(prefs, change);
   localStorage.setItem("photocal-web-prefs", JSON.stringify(prefs));
 }
+const lunarOn = () => prefs.lunar ?? korean;
 const toggled = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 let drawer = false; // on a phone the side list slides over the calendar
 
@@ -100,11 +154,12 @@ function lunarLabel(d) {
 function lunarDate(d) {
   if (lunarFormat.resolvedOptions().calendar !== "dangi") return null;
   const part = Object.fromEntries(lunarFormat.formatToParts(d).map((x) => [x.type, x.value]));
-  return { month: `${/bis/.test(part.month) ? "윤" : ""}${parseInt(part.month)}`, day: Number(part.day) };
+  return { month: `${/bis/.test(part.month) ? t.leap : ""}${parseInt(part.month)}`, day: Number(part.day) };
 }
 const timeFormat = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
 const hourFormat = new Intl.DateTimeFormat(locale, { hour: "numeric" });
-const dayTitle = (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 (${weekdayNames[d.getDay()]})`;
+const dayTitle = t.day;
+const monthName = (m) => (narrow.matches ? t.shortMonth : t.month)(m); // "September" has no room on a phone
 
 /** The week's first day, as the iPhone has it (1 Sunday … 7 Saturday), as a JavaScript weekday. */
 function firstWeekday() {
@@ -223,7 +278,7 @@ function monthBlock(month, days) {
   const col = Math.round((month - first) / 86400000);
   const label = document.createElement("div");
   label.className = "month-label";
-  label.innerHTML = `<span style="grid-column:${col + 1}">${t.month(month.getMonth())}${month.getMonth() === 0 ? `<small>${t.year(month.getFullYear())}</small>` : ""}</span>`;
+  label.innerHTML = `<span style="grid-column:${col + 1}">${monthName(month.getMonth())}${month.getMonth() === 0 ? `<small>${t.year(month.getFullYear())}</small>` : ""}</span>`;
   block.appendChild(label);
   const today = new Date();
   for (let weekStart = first; weekStart.getMonth() === month.getMonth() || weekStart < month; weekStart = addDays(weekStart, 7)) {
@@ -245,7 +300,7 @@ function monthBlock(month, days) {
       if (sameDay(day, today)) cell.classList.add("today");
       if (sameDay(day, openDay)) { cell.classList.add("open"); openHere = day; }
       cell.setAttribute("aria-label", `${sameDay(day, today) ? `${t.today}, ` : ""}${dayTitle(day)}${list.length ? `, ${list.map((e) => e.title).join(", ")}` : ""}`);
-      const lunar = prefs.lunar ? lunarLabel(day) : "";
+      const lunar = lunarOn() ? lunarLabel(day) : "";
       cell.innerHTML = `<div class="date">${lunar ? `<small>${lunar}</small>` : ""}<span>${day.getDate()}</span></div>`;
       cell.onclick = () => toggleDay(day);
       cell.ondblclick = () => openEditor(null, day);
@@ -361,7 +416,7 @@ function renderSide() {
     }
   }
   if (focused) [...list.querySelectorAll("[data-id]")].find((x) => x.dataset.id === focused)?.focus();
-  $("lunar").checked = prefs.lunar;
+  $("lunar").checked = lunarOn();
 }
 
 function toggleSide() {
@@ -426,9 +481,9 @@ function renderDay(days) {
   const list = days.get(k) ?? [];
 
   const away = Math.round((day - today) / 86400000);
-  const lunar = prefs.lunar && lunarDate(day);
-  const sub = [{ "-1": t.yesterday, 0: t.today, 1: t.tomorrow }[away], lunar && t.lunarDay(`${lunar.month}월 ${lunar.day}일`)].filter(Boolean).join(" · ");
-  pane.insertAdjacentHTML("beforeend", `<div class="dp-head"><div><h2>${day.getMonth() + 1}월 ${day.getDate()}일 ${weekdayNames[day.getDay()]}요일</h2><small>${sub}</small></div>`
+  const lunar = lunarOn() && lunarDate(day);
+  const sub = [{ "-1": t.yesterday, 0: t.today, 1: t.tomorrow }[away], lunar && t.lunarDay(lunar)].filter(Boolean).join(" · ");
+  pane.insertAdjacentHTML("beforeend", `<div class="dp-head"><div><h2>${t.longDay(day)}</h2><small>${sub}</small></div>`
     + `<button class="round small" data-id="add" aria-label="${t.addEvent}">＋</button><button class="round small" data-id="close" aria-label="${t.close}"><i class="cross"></i></button></div>`
     + `<div id="dpNext"></div>`);
   pane.querySelector("[data-id=add]").onclick = () => openEditor(null, day);
@@ -474,7 +529,7 @@ function renderDay(days) {
     const b = document.createElement("button");
     b.dataset.id = `next-${e.id}`;
     b.style.setProperty("--c", color(e));
-    b.innerHTML = `<span>${escape(e.title)}</span><small>${e.start.getDate()}일 (${weekdayNames[e.start.getDay()]}) ${e.isAllDay ? t.allDay : timeFormat.format(e.start)}</small>`;
+    b.innerHTML = `<span>${escape(e.title)}</span><small>${t.nearDay(e.start)} ${e.isAllDay ? t.allDay : timeFormat.format(e.start)}</small>`;
     b.onclick = () => selectDay(startOfDay(e.start));
     next.appendChild(b);
   }
@@ -812,11 +867,11 @@ function updateHeader() {
   const [y, m] = current.dataset.month.split("-").map(Number);
   shownMonth = new Date(y, m, 1);
   $("yearText").textContent = t.year(y);
-  $("monthText").textContent = t.month(m);
+  $("monthText").textContent = monthName(m);
   const start = shownMonth, end = addMonths(shownMonth, 1);
   const n = new Set(shownEvents().filter((e) => !e.deleted && e.start < end && e.end > start).map((e) => e.id)).size;
   $("count").textContent = n;
-  $("count").setAttribute("aria-label", `일정 ${n}개`);
+  $("count").setAttribute("aria-label", t.count(n));
 }
 
 function scrollToMonth(month, smooth = true) {
@@ -863,7 +918,7 @@ function drawPicker() {
   for (let m = 0; m < 12; m++) {
     const month = new Date(pickYear, m, 1);
     const b = document.createElement("button");
-    b.textContent = t.month(m);
+    b.textContent = t.shortMonth(m);
     b.disabled = month < from || month > to;
     if (month.getTime() === shownMonth.getTime()) b.className = "on";
     b.onclick = () => { closePopovers(); scrollToMonth(month); };
@@ -1105,9 +1160,24 @@ function waitForSignIn() {
   });
 }
 
+/** A row in the menu to choose one of `names` (value: name) for a pref. `choose` returns false if it can't be now. */
+function choices(pref, label, names, choose) {
+  $(pref).setAttribute("aria-label", label);
+  for (const [value, name] of Object.entries(names)) {
+    const row = document.createElement("label");
+    row.innerHTML = `<input type="radio" name="${pref}" value="${value}"><span>${name}</span>`;
+    const input = row.firstChild;
+    input.checked = prefs[pref] === value;
+    input.onchange = () => { if (choose(value) === false) document.querySelector(`#${pref} [value="${prefs[pref]}"]`).checked = true; };
+    $(pref).append(row);
+  }
+}
+
 async function start() {
   document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t[el.dataset.t]; });
   document.querySelectorAll("[data-ph]").forEach((el) => { el.placeholder = t[el.dataset.ph]; });
+  document.querySelectorAll("[data-label]").forEach((el) => { el.setAttribute("aria-label", t[el.dataset.label]); });
+  document.title = t.appName;
   $("today").onclick = () => {
     if (!leaveEditor()) return;
     openDay = startOfDay(new Date());
@@ -1125,15 +1195,13 @@ async function start() {
   $("sideBtn").setAttribute("aria-label", t.sidebar);
   $("side").onclick = (ev) => { ev.stopPropagation(); closePopovers(); };
   $("lunar").onchange = () => { setPrefs({ lunar: $("lunar").checked }); render(); };
-  $("theme").setAttribute("aria-label", t.theme);
-  for (const [value, name] of Object.entries(t.themes)) {
-    const label = document.createElement("label");
-    label.innerHTML = `<input type="radio" name="theme" value="${value}"><span>${name}</span>`;
-    const input = label.firstChild;
-    input.checked = prefs.theme === value;
-    input.onchange = () => { setPrefs({ theme: value }); applyTheme(); };
-    $("theme").append(label);
-  }
+  choices("theme", t.theme, t.themes, (theme) => { setPrefs({ theme }); applyTheme(); });
+  // The page starts again in the other language.
+  choices("lang", t.language, { system: t.systemLanguage, ko: "한국어", en: "English" }, (lang) => {
+    if (!leaveEditor()) return false;
+    setPrefs({ lang });
+    location.reload();
+  });
   $("dayBtn").onclick = toggleDayPane;
   $("dayBtn").setAttribute("aria-label", t.dayPane);
   $("dayPane").setAttribute("aria-label", t.dayPane);

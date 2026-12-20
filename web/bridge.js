@@ -50,7 +50,23 @@ function revive(state) {
   return state;
 }
 
-function seed(now = new Date()) {
+// The sample events' words in English.
+const SAMPLE_EN = { "점심 약속": "Lunch with Mina", "성수동": "Corner Bistro", "치과": "Dentist", "영화": "Movie", "제주 여행": "Jeju Trip", "주간 회의": "Weekly Meeting",
+  "분기 리뷰": "Quarterly Review", "회의실 3": "Room 3", "택배 방문": "Delivery", "저녁 약속": "Dinner", "퇴근길 장보기": "Groceries", "디자인 검토": "Design Review",
+  "운동": "Gym", "가족 모임": "Family Dinner", "송년회": "Year-End Party", "미용실": "Haircut", "월세": "Rent", "연차": "Day Off", "공휴일": "Holiday",
+  "집": "Home", "회사": "Work", "휴가": "Time Off", "대한민국 공휴일": "Holidays", "구독": "Subscriptions" };
+
+function seed(now = new Date(), lang = "ko") {
+  const state = koreanSeed(now);
+  if (lang === "en") {
+    for (const o of [...state.phone.calendars, ...Object.values(state.phone.events)]) {
+      for (const k of ["title", "location", "sourceTitle"]) if (SAMPLE_EN[o[k]]) o[k] = SAMPLE_EN[o[k]];
+    }
+  }
+  return state;
+}
+
+function koreanSeed(now) {
   const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
   const at = (day, h, min = 0) => new Date(y, m, day, h, min);
   const allDay = (day, days = 1) => [new Date(y, m, day), new Date(y, m, day + days)];
@@ -96,10 +112,11 @@ function seed(now = new Date()) {
 export class MockBridge {
   kind = "mock";
 
-  constructor(storage = globalThis.localStorage) {
+  constructor(storage = globalThis.localStorage, lang = "ko") {
     this.storage = storage;
+    this.lang = lang;
     const saved = storage?.getItem(KEY);
-    this.state = saved ? revive(JSON.parse(saved)) : seed();
+    this.state = saved ? revive(JSON.parse(saved)) : seed(new Date(), lang);
     if (!this.state.published) this.publish(new Date(Date.now() - 4 * 60000));
   }
 
@@ -107,7 +124,7 @@ export class MockBridge {
 
   async signIn() { this.state.signedIn = true; this.save(); return this.user(); }
   async signOut() { this.state.signedIn = false; this.save(); }
-  async user() { return this.state.signedIn ? { name: "Apple 계정 (체험)" } : null; }
+  async user() { return this.state.signedIn ? { name: this.lang === "en" ? "Apple Account (demo)" : "Apple 계정 (체험)" } : null; }
 
   // What the web sees: the iPhone's last copy, its own waiting requests, and the answers.
   async load() {
@@ -155,7 +172,7 @@ export class MockBridge {
     return true;
   }
 
-  reset() { this.state = seed(); this.publish(new Date(Date.now() - 4 * 60000)); }
+  reset() { this.state = seed(new Date(), this.lang); this.publish(new Date(Date.now() - 4 * 60000)); }
 }
 
 // MARK: Days in another time zone
