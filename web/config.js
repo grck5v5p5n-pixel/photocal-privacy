@@ -2,6 +2,6 @@
 // the app runs on MockBridge: the events are examples, and the iPhone is simulated.
 export const CONFIG = {
   containerIdentifier: "iCloud.app.photocal.calendar",
-  apiToken: "7b5c9f6db8c4ffe3aacaf381b498d04d7a3973f885416bac22424b6de9b86750",
-  environment: "development",
+  apiToken: "ccbf6532c1aa43ceffff69819d36386bff40b8e5f4fb345107ef7e83f60bc883",
+  environment: "production",
 };
